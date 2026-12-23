@@ -10,7 +10,7 @@ import {
   updateFx,
   renderGame,
 } from '../core/renderer.js';
-import { consumeGameEvents } from '../core/session-fx.js';
+import { consumeGameEvents, onDashLaunch } from '../core/session-fx.js';
 import { unlockAudio, playSfx, vibrate } from '../core/audio.js';
 
 const BULLET_TIME_HOLD_MS = 120;
@@ -79,6 +79,7 @@ export function createDetailScene(shared) {
         const ay = (designPt.y - layout.arenaCy) / layout.arenaScale;
         spawnTapRipple(fx, ax, ay);
       }
+      onDashLaunch(shared);
       playSfx('dash', 0.85);
       vibrate('medium');
     }
@@ -151,7 +152,7 @@ export function createDetailScene(shared) {
 
       if (fx.hitstop > 0) {
         fx.hitstop = Math.max(0, fx.hitstop - dt);
-        updateFx(fx, dt * 0.25, state.phase === 'gameover');
+        updateFx(fx, dt * 0.25, state.phase === 'gameover', state, dt);
         return;
       }
 
@@ -160,7 +161,7 @@ export function createDetailScene(shared) {
         const events = stepGame(state, simDt);
         consumeGameEvents(shared, events, layout);
       }
-      updateFx(fx, simDt, state.phase === 'gameover');
+      updateFx(fx, simDt, state.phase === 'gameover', state);
     },
     render(ctx) {
       if (!layout) return;

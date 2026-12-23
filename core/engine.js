@@ -558,6 +558,10 @@ export function stepGame(state, dt) {
         bonus: grazeBonus,
         x: (p.x + g.x) * 0.5,
         y: (p.y + g.y) * 0.5,
+        px: p.x,
+        py: p.y,
+        gx: g.x,
+        gy: g.y,
       });
     }
   }

@@ -1,4 +1,4 @@
-// 《三回合》高对比几何黑曜石 + 日漫冲击文字 + 抖音安全区自适应渲染器（纯 Canvas 2D）
+// 《三回合》高对比日漫一闪打击感 + 128 BPM 活舞台 + 抖音安全区自适应渲染器（纯 Canvas 2D）
 
 import {
   ARENA_RADIUS,
@@ -21,6 +21,66 @@ import {
 export const DESIGN_W = 720;
 export const DESIGN_H = 1560;
 const FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+const BPM_PERIOD = 60 / 128; // 对应 128 BPM 脉冲底鼓
+
+// 回合热度变天色板（0~2 冷静黑曜青蓝 → 3~5 猩红警戒 → 6~9 紫电超频 → 10+ 黑金日蚀）
+const HEAT_THEMES = [
+  {
+    bgInner: '#13182e',
+    bgMid: '#090c18',
+    bgOuter: '#04050b',
+    arenaInner: '#121830',
+    ringRgb: '125, 224, 255',
+    ringGlow: '#4de8ff',
+    gridRgb: '125, 175, 255',
+    emberColor: '#6cf3ff',
+    emberRate: 0,
+    rotSpeed: 0.04,
+  },
+  {
+    bgInner: '#241122',
+    bgMid: '#100814',
+    bgOuter: '#06040a',
+    arenaInner: '#1a1024',
+    ringRgb: '255, 86, 134',
+    ringGlow: '#ff2b68',
+    gridRgb: '255, 102, 145',
+    emberColor: '#ff497c',
+    emberRate: 7,
+    rotSpeed: 0.14,
+  },
+  {
+    bgInner: '#201238',
+    bgMid: '#0e081f',
+    bgOuter: '#05040d',
+    arenaInner: '#181034',
+    ringRgb: '188, 118, 255',
+    ringGlow: '#b85cff',
+    gridRgb: '180, 128, 255',
+    emberColor: '#cf8aff',
+    emberRate: 13,
+    rotSpeed: 0.28,
+  },
+  {
+    bgInner: '#2c1c0b',
+    bgMid: '#140c06',
+    bgOuter: '#060404',
+    arenaInner: '#20160d',
+    ringRgb: '255, 212, 82',
+    ringGlow: '#ffae1a',
+    gridRgb: '255, 198, 92',
+    emberColor: '#ffd659',
+    emberRate: 20,
+    rotSpeed: 0.42,
+  },
+];
+
+export function getHeatTier(rounds) {
+  if (rounds >= 10) return 3;
+  if (rounds >= 6) return 2;
+  if (rounds >= 3) return 1;
+  return 0;
+}
 
 export function computeSafeDesignBox(viewportW, viewportH, dpr, scale, ox, oy, snapshot, isDetail) {
   const fallback = isDetail
@@ -45,7 +105,6 @@ export function computeSafeDesignBox(viewportW, viewportH, dpr, scale, ox, oy, s
       const at = toDesignY(av.top ?? 0);
       const ar = toDesignX(av.right ?? 0);
       const ab = toDesignY(av.bottom ?? 0);
-      // 仅对贴边大避让区收缩安全框
       if (ab > bottom - 80 && at > DESIGN_H * 0.72 && ar - al > DESIGN_W * 0.5) {
         bottom = Math.min(bottom, at - 12);
       }
@@ -73,7 +132,6 @@ export function buildArenaLayout(safeBox, isDetail) {
   const arenaR = ARENA_RADIUS * arenaScale;
   const arenaCy = box.top + topReserve + availH * 0.5;
 
-  // 详情页顶部「无尽 / 今日同序」切换胶囊（严格位于安全区内，宽>=210 高>=88/易点）
   const pillW = Math.min(220, w * 0.42);
   const pillH = 62;
   const modePillY = box.top + 8;
@@ -112,6 +170,19 @@ export function createFxState() {
     floaters: [],
     wallFlashes: [],
     mangaSlams: [],
+    slashTears: [], // 居合刀光撕裂弦
+    slicedGhosts: [], // 拦腰斩断飞散的影子半壳
+    grazeArcs: [], // 擦弹高压锯齿电弧
+    afterimages: [], // 白球冲刺幻影切片
+    embers: [], // 高热度背景飘浮火星
+    aimSparks: [], // 定锚向心聚能吸光粒子
+    impactFrame: null, // 黑白漫画一闪反色帧 { age, dur, ax, ay, bx, by, fx, fy, accent }
+    chromatic: 0, // RGB 色散错位强度 (0~1)
+    zoomPunch: 0, // 场地瞬时放大回弹
+    kickX: 0, // 方向性镜头冲量 X
+    kickY: 0, // 方向性镜头冲量 Y
+    squashAmt: 0, // 撞壁压扁强度 (0~1)
+    squashAngle: 0, // 撞壁法线角
     speedlines: 0,
     speedlineColor: '#ffffff',
     tauntPopAge: 0,
@@ -122,22 +193,47 @@ export function createFxState() {
     flashColor: '#ffffff',
     deathAge: 0,
     tapRipples: [],
+    emberAccum: 0,
+    aimSparkAccum: 0,
+    afterimageAccum: 0,
   };
 }
 
-export function spawnParticles(fx, x, y, color, count = 16, speed = 260, size = 5) {
+// 尖锐三角刀片火花粒子（彻底替代软圆点）
+export function spawnParticles(fx, x, y, color, count = 16, speed = 280, size = 6) {
   for (let i = 0; i < count; i++) {
-    const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
-    const spd = speed * (0.45 + Math.random() * 0.85);
+    const a = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.45;
+    const spd = speed * (0.45 + Math.random() * 0.95);
+    const maxLife = 0.28 + Math.random() * 0.34;
     fx.particles.push({
       x,
       y,
       vx: Math.cos(a) * spd,
       vy: Math.sin(a) * spd,
-      size: size * (0.6 + Math.random() * 0.7),
-      life: 0.35 + Math.random() * 0.32,
-      maxLife: 0.67,
+      size: size * (0.7 + Math.random() * 0.8),
+      life: maxLife,
+      maxLife,
       color,
+      sharp: true,
+    });
+  }
+}
+
+export function spawnDirectionalSparks(fx, x, y, dirAngle, color, count = 14, speed = 380, spread = 0.7) {
+  for (let i = 0; i < count; i++) {
+    const a = dirAngle + (Math.random() - 0.5) * spread * 2;
+    const spd = speed * (0.5 + Math.random() * 0.9);
+    const maxLife = 0.24 + Math.random() * 0.28;
+    fx.particles.push({
+      x,
+      y,
+      vx: Math.cos(a) * spd,
+      vy: Math.sin(a) * spd,
+      size: 5.5 + Math.random() * 4.5,
+      life: maxLife,
+      maxLife,
+      color,
+      sharp: true,
     });
   }
 }
@@ -151,11 +247,97 @@ export function spawnFloater(fx, x, y, text, color = '#7af8ff', size = 28) {
 }
 
 export function spawnWallFlash(fx, angle) {
-  fx.wallFlashes.push({ angle, age: 0, dur: 0.32 });
+  fx.wallFlashes.push({ angle, age: 0, dur: 0.34 });
 }
 
 export function spawnTapRipple(fx, x, y) {
   fx.tapRipples.push({ x, y, age: 0, dur: 0.28 });
+}
+
+// 居合刀光撕裂弦：切出瞬间纯白高曝闪耀，随后沿弦撕开收缩
+export function spawnSlashTear(fx, ax, ay, bx, by, opts = {}) {
+  fx.slashTears.push({
+    ax,
+    ay,
+    bx,
+    by,
+    color: opts.color || '#6cf3ff',
+    coreColor: opts.coreColor || '#ffffff',
+    width: opts.width || 16,
+    age: 0,
+    dur: opts.dur || 0.28,
+    overdrive: Boolean(opts.overdrive),
+  });
+}
+
+// 重口味日漫黑白一闪反色冲击帧（2~4 帧瞬闪）
+export function spawnImpactFrame(fx, opts = {}) {
+  fx.impactFrame = {
+    age: 0,
+    dur: opts.dur || 0.062,
+    ax: opts.ax ?? 0,
+    ay: opts.ay ?? 0,
+    bx: opts.bx ?? 0,
+    by: opts.by ?? 0,
+    hasSlash: opts.ax != null && opts.bx != null,
+    fx: opts.fx ?? 0,
+    fy: opts.fy ?? 0,
+    accent: opts.accent || '#ff1f5a',
+    invertBg: opts.invertBg !== false,
+  };
+}
+
+// 影子拦腰斩成两半错位飞散
+export function spawnSlicedGhost(fx, x, y, cutAngle, color = '#ff2863') {
+  const nx = -Math.sin(cutAngle);
+  const ny = Math.cos(cutAngle);
+  for (const side of [-1, 1]) {
+    fx.slicedGhosts.push({
+      x: x + nx * side * 4,
+      y: y + ny * side * 4,
+      vx: nx * side * (170 + Math.random() * 80) + Math.cos(cutAngle) * 55,
+      vy: ny * side * (170 + Math.random() * 80) + Math.sin(cutAngle) * 55,
+      angle: cutAngle,
+      vRot: side * (5.5 + Math.random() * 3.5),
+      side,
+      r: GHOST_RADIUS + 2,
+      color,
+      age: 0,
+      dur: 0.56,
+    });
+  }
+}
+
+// 极限擦弹高压锯齿电弧（玩家 <-> 影子）
+export function spawnGrazeArc(fx, x1, y1, x2, y2) {
+  fx.grazeArcs.push({
+    x1,
+    y1,
+    x2,
+    y2,
+    age: 0,
+    dur: 0.24,
+    seed: Math.random() * 100,
+  });
+}
+
+export function addDirectionalKick(fx, dx, dy, strength = 14) {
+  const len = Math.hypot(dx, dy) || 1;
+  fx.kickX += (dx / len) * strength;
+  fx.kickY += (dy / len) * strength;
+}
+
+export function triggerZoomPunch(fx, amount = 0.065) {
+  fx.zoomPunch = Math.min(0.14, Math.max(fx.zoomPunch, amount));
+}
+
+export function triggerChromatic(fx, amount = 0.85) {
+  fx.chromatic = Math.min(1.0, Math.max(fx.chromatic, amount));
+}
+
+export function triggerSquash(fx, wallAngle, amount = 1.0) {
+  fx.squashAngle = wallAngle;
+  fx.squashAmt = Math.min(1.0, Math.max(fx.squashAmt, amount));
 }
 
 export function spawnMangaSlam(
@@ -181,12 +363,134 @@ export function triggerSpeedlines(fx, strength = 1, color = '#ffffff') {
   fx.speedlineColor = color;
 }
 
-export function updateFx(fx, dt, isGameover) {
-  if (fx.shake > 0) fx.shake = Math.max(0, fx.shake - dt * 42);
-  if (fx.screenFlash > 0) fx.screenFlash = Math.max(0, fx.screenFlash - dt * 3.4);
-  if (fx.speedlines > 0) fx.speedlines = Math.max(0, fx.speedlines - dt * (isGameover ? 1.1 : 2.6));
+export function updateFx(fx, dt, isGameover, state = null, realDt = dt) {
+  if (fx.shake > 0) fx.shake = Math.max(0, fx.shake - dt * 44);
+  if (fx.screenFlash > 0) fx.screenFlash = Math.max(0, fx.screenFlash - dt * 3.6);
+  if (fx.speedlines > 0) fx.speedlines = Math.max(0, fx.speedlines - dt * (isGameover ? 1.1 : 2.5));
+  if (fx.chromatic > 0) fx.chromatic = Math.max(0, fx.chromatic - dt * 4.2);
+  if (fx.zoomPunch > 0) fx.zoomPunch = Math.max(0, fx.zoomPunch * Math.pow(0.0015, dt) - dt * 0.04);
+  if (fx.squashAmt > 0) fx.squashAmt = Math.max(0, fx.squashAmt - dt * 5.8);
+
+  // 方向性镜头冲量指数弹性回正
+  const kickDecay = Math.pow(0.0002, dt);
+  fx.kickX *= kickDecay;
+  fx.kickY *= kickDecay;
+  if (Math.abs(fx.kickX) < 0.15) fx.kickX = 0;
+  if (Math.abs(fx.kickY) < 0.15) fx.kickY = 0;
+
+  // 黑白一闪冲击帧始终按真实时间走完 2~4 帧（先闪→再彩色定格→再爆裂）
+  if (fx.impactFrame) {
+    fx.impactFrame.age += realDt;
+    if (fx.impactFrame.age >= fx.impactFrame.dur) {
+      fx.impactFrame = null;
+    }
+  }
+
   fx.tauntPopAge += dt;
   if (isGameover) fx.deathAge += dt;
+
+  // 持续状态驱动的粒子生成（高速幻影切片、定锚聚能吸光、高热度背景火星）
+  if (state && !isGameover) {
+    const p = state.player;
+    if (p.mode === 'dash') {
+      fx.afterimageAccum += dt;
+      while (fx.afterimageAccum >= 0.016) {
+        fx.afterimageAccum -= 0.016;
+        fx.afterimages.push({
+          x: p.x,
+          y: p.y,
+          angle: Math.atan2(p.dashUy, p.dashUx),
+          overdrive: p.overdriveActive,
+          age: 0,
+          dur: 0.18,
+        });
+      }
+    } else {
+      fx.afterimageAccum = 0;
+    }
+
+    if (p.mode === 'aim') {
+      fx.aimSparkAccum += dt;
+      while (fx.aimSparkAccum >= 0.026) {
+        fx.aimSparkAccum -= 0.026;
+        const a = Math.random() * Math.PI * 2;
+        const dist = 34 + Math.random() * 34;
+        fx.aimSparks.push({
+          angle: a,
+          dist,
+          maxDist: dist,
+          color: state.overdriveReady ? '#ffd95a' : '#7af6ff',
+          age: 0,
+          dur: 0.22,
+        });
+      }
+    } else {
+      fx.aimSparkAccum = 0;
+    }
+
+    const theme = HEAT_THEMES[getHeatTier(state.collectedCount)];
+    if (theme.emberRate > 0) {
+      fx.emberAccum += dt * theme.emberRate;
+      while (fx.emberAccum >= 1) {
+        fx.emberAccum -= 1;
+        if (fx.embers.length < 48) {
+          fx.embers.push({
+            x: Math.random() * DESIGN_W,
+            y: DESIGN_H + 10,
+            vx: (Math.random() - 0.5) * 42,
+            vy: -(90 + Math.random() * 140),
+            size: 2.2 + Math.random() * 3.8,
+            color: theme.emberColor,
+            life: 2.5 + Math.random() * 2.5,
+            maxLife: 5.0,
+          });
+        }
+      }
+    }
+  }
+
+  for (let i = fx.slashTears.length - 1; i >= 0; i--) {
+    const st = fx.slashTears[i];
+    st.age += dt;
+    if (st.age >= st.dur) fx.slashTears.splice(i, 1);
+  }
+
+  for (let i = fx.slicedGhosts.length - 1; i >= 0; i--) {
+    const sg = fx.slicedGhosts[i];
+    sg.age += dt;
+    sg.x += sg.vx * dt;
+    sg.y += sg.vy * dt;
+    sg.vx *= Math.pow(0.18, dt);
+    sg.vy *= Math.pow(0.18, dt);
+    sg.angle += sg.vRot * dt;
+    if (sg.age >= sg.dur) fx.slicedGhosts.splice(i, 1);
+  }
+
+  for (let i = fx.grazeArcs.length - 1; i >= 0; i--) {
+    const ga = fx.grazeArcs[i];
+    ga.age += dt;
+    if (ga.age >= ga.dur) fx.grazeArcs.splice(i, 1);
+  }
+
+  for (let i = fx.afterimages.length - 1; i >= 0; i--) {
+    const af = fx.afterimages[i];
+    af.age += dt;
+    if (af.age >= af.dur) fx.afterimages.splice(i, 1);
+  }
+
+  for (let i = fx.aimSparks.length - 1; i >= 0; i--) {
+    const sp = fx.aimSparks[i];
+    sp.age += dt;
+    if (sp.age >= sp.dur) fx.aimSparks.splice(i, 1);
+  }
+
+  for (let i = fx.embers.length - 1; i >= 0; i--) {
+    const e = fx.embers[i];
+    e.x += e.vx * dt + Math.sin(e.life * 3.5) * 18 * dt;
+    e.y += e.vy * dt;
+    e.life -= dt;
+    if (e.life <= 0 || e.y < -20) fx.embers.splice(i, 1);
+  }
 
   for (let i = fx.mangaSlams.length - 1; i >= 0; i--) {
     const m = fx.mangaSlams[i];
@@ -198,8 +502,8 @@ export function updateFx(fx, dt, isGameover) {
     const p = fx.particles[i];
     p.x += p.vx * dt;
     p.y += p.vy * dt;
-    p.vx *= Math.pow(0.08, dt);
-    p.vy *= Math.pow(0.08, dt);
+    p.vx *= Math.pow(0.06, dt);
+    p.vy *= Math.pow(0.06, dt);
     p.life -= dt;
     if (p.life <= 0) fx.particles.splice(i, 1);
   }
@@ -213,7 +517,7 @@ export function updateFx(fx, dt, isGameover) {
   for (let i = fx.floaters.length - 1; i >= 0; i--) {
     const f = fx.floaters[i];
     f.age += dt;
-    f.y -= 54 * dt;
+    f.y -= 58 * dt;
     if (f.age >= f.dur) fx.floaters.splice(i, 1);
   }
 
@@ -248,17 +552,17 @@ function mangaSlamScale(age, fromScale = 2.45) {
 
 function drawMangaSpeedlines(ctx, cx, cy, arenaR, intensity, color = '#ffffff', seedPhase = 0) {
   if (intensity <= 0.01) return;
-  const count = 40;
-  const outerR = Math.hypot(DESIGN_W, DESIGN_H) * 0.72;
+  const count = 44;
+  const outerR = Math.hypot(DESIGN_W, DESIGN_H) * 0.74;
   ctx.save();
   ctx.translate(cx, cy);
   ctx.fillStyle = color;
-  ctx.globalAlpha = Math.min(0.85, intensity * 0.55);
+  ctx.globalAlpha = Math.min(0.92, intensity * 0.62);
   for (let i = 0; i < count; i++) {
     const baseA = (Math.PI * 2 * i) / count + ((i % 3) - 1) * 0.018;
-    const jitter = Math.sin(i * 19.3 + seedPhase * 18) * 0.5 + 0.5;
-    const innerR = arenaR + 24 + jitter * 110;
-    const spread = 0.008 + jitter * 0.018;
+    const jitter = Math.sin(i * 19.3 + seedPhase * 22) * 0.5 + 0.5;
+    const innerR = arenaR + 18 + jitter * 115;
+    const spread = 0.008 + jitter * 0.02;
     ctx.beginPath();
     ctx.moveTo(Math.cos(baseA) * innerR, Math.sin(baseA) * innerR);
     ctx.lineTo(Math.cos(baseA - spread) * outerR, Math.sin(baseA - spread) * outerR);
@@ -323,7 +627,7 @@ function drawMangaBannerText(ctx, text, x, y, opts) {
     ctx.lineJoin = 'miter';
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(-barW * 0.52, barH * 0.25);
@@ -374,76 +678,234 @@ function drawDetailModeBar(ctx, layout, state, archive) {
   drawPill(layout.dailyBtn, dailySub, state.mode === 'daily', '#e68a00');
 }
 
+// 锯齿高压电弧绘制（擦弹瞬间连结玩家与影子）
+function drawLightningBolt(ctx, x1, y1, x2, y2, seed, color, width, jitterAmp) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const segs = 7;
+
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'miter';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  for (let i = 1; i < segs; i++) {
+    const t = i / segs;
+    const wave = Math.sin(seed * 13.7 + i * 7.1) * jitterAmp;
+    ctx.lineTo(x1 + dx * t + nx * wave, y1 + dy * t + ny * wave);
+  }
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// 重口味日漫黑白一闪冲击帧（全屏高对比反色 + 巨型白斩线 + 断口星爆）
+function renderImpactFrameOverlay(ctx, imp, cx, cy, arenaScale, arenaR) {
+  const k = imp.age / imp.dur;
+  const firstHalf = k < 0.52;
+
+  ctx.save();
+  // 前半程纯黑底纯白斩，后半程纯白闪纸黑斩（经典 2 帧黑白反色闪！）
+  ctx.fillStyle = firstHalf ? '#030306' : '#f7f8fc';
+  ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+
+  const ink = firstHalf ? '#ffffff' : '#05060c';
+  drawMangaSpeedlines(ctx, cx, cy, arenaR * 0.65, 1.4, ink, imp.age * 90);
+
+  ctx.translate(cx, cy);
+  ctx.scale(arenaScale, arenaScale);
+
+  // 粗黑/纯白竞技场骨架
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = 8;
+  ctx.beginPath();
+  ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // 贯穿切弦的巨幅居合刀痕
+  if (imp.hasSlash) {
+    const dx = imp.bx - imp.ax;
+    const dy = imp.by - imp.ay;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const ext = 240;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = firstHalf ? 26 : 16;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(imp.ax - ux * ext, imp.ay - uy * ext);
+    ctx.lineTo(imp.bx + ux * ext, imp.by + uy * ext);
+    ctx.stroke();
+
+    ctx.strokeStyle = imp.accent;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(imp.ax - ux * ext, imp.ay - uy * ext);
+    ctx.lineTo(imp.bx + ux * ext, imp.by + uy * ext);
+    ctx.stroke();
+  }
+
+  // 击中焦点十字星芒爆发（一抹鲜红或炽金，黑白中唯一跳色）
+  ctx.save();
+  ctx.translate(imp.fx, imp.fy);
+  ctx.fillStyle = imp.accent;
+  for (let i = 0; i < 4; i++) {
+    ctx.save();
+    ctx.rotate((Math.PI * 0.25) * i + (firstHalf ? 0 : 0.2));
+    const rayLen = i % 2 === 0 ? 155 : 95;
+    const rayW = i % 2 === 0 ? 14 : 8;
+    ctx.beginPath();
+    ctx.moveTo(-rayLen, 0);
+    ctx.lineTo(0, -rayW);
+    ctx.lineTo(rayLen, 0);
+    ctx.lineTo(0, rayW);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = ink;
+  ctx.beginPath();
+  ctx.arc(0, 0, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.restore();
+}
+
 export function renderGame(ctx, state, fx, layout, opts = {}) {
   const bestRounds = opts.bestRounds || 0;
   const archive = opts.archive || null;
   const bulletTime = Boolean(opts.bulletTime);
   const cx = layout.arenaCx;
   const cy = layout.arenaCy;
-  const arenaScale = layout.arenaScale;
   const isDead = state.phase === 'gameover';
   const isOverdrive = state.overdriveReady || state.player.overdriveActive;
+  const heatTier = getHeatTier(state.collectedCount);
+  const theme = HEAT_THEMES[heatTier];
 
-  // 1. 深空黑曜石背景（铺满全屏 720×1560）
-  const bg = ctx.createRadialGradient(cx, cy, 40, cx, cy, DESIGN_H * 0.76);
-  bg.addColorStop(0, bulletTime ? '#10243a' : isOverdrive ? '#261b0b' : '#13162a');
-  bg.addColorStop(0.55, '#0a0c18');
-  bg.addColorStop(1, '#05060c');
+  // 128 BPM 节拍脉冲（每拍峰值 1 → 迅速指数回落至 0）
+  const beatPhase = (state.elapsed % BPM_PERIOD) / BPM_PERIOD;
+  const beatPulse = isDead ? 0 : Math.pow(1 - beatPhase, 3.2);
+
+  // 镜头 Zoom Punch + 死亡镜头推进特写
+  const deathZoom = isDead ? Math.min(0.09, fx.deathAge * 0.36) : 0;
+  const zoomFactor = 1 + fx.zoomPunch + deathZoom;
+  const arenaScale = layout.arenaScale * zoomFactor;
+
+  // 若正处于黑白漫画一闪反色帧，直接整屏切高对比冲击画面！
+  if (fx.impactFrame) {
+    renderImpactFrameOverlay(ctx, fx.impactFrame, cx, cy, arenaScale, layout.arenaR);
+    return;
+  }
+
+  // 1. 回合变天动态背景（铺满全屏 720×1560）
+  const bg = ctx.createRadialGradient(cx, cy, 40, cx, cy, DESIGN_H * 0.78);
+  bg.addColorStop(0, bulletTime ? '#0f2842' : isOverdrive ? '#2d1f0a' : theme.bgInner);
+  bg.addColorStop(0.55, theme.bgMid);
+  bg.addColorStop(1, theme.bgOuter);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
 
+  // 1.2 高热度背景飘浮火星（第 3 回合起出现，10+ 回合日蚀满屏金红烬火）
+  if (fx.embers.length > 0) {
+    ctx.save();
+    for (const e of fx.embers) {
+      const alpha = Math.min(0.85, (e.life / e.maxLife) * 1.3);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = e.color;
+      ctx.beginPath();
+      ctx.moveTo(e.x, e.y - e.size * 1.6);
+      ctx.lineTo(e.x + e.size * 0.7, e.y);
+      ctx.lineTo(e.x, e.y + e.size * 1.6);
+      ctx.lineTo(e.x - e.size * 0.7, e.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // 1.5 日漫外围放射集中速度线
-  const baseDeathLines = isDead ? 0.26 : 0;
+  const baseDeathLines = isDead ? 0.3 : isOverdrive ? 0.14 + beatPulse * 0.12 : 0;
   drawMangaSpeedlines(
     ctx,
     cx,
     cy,
-    layout.arenaR,
+    layout.arenaR * zoomFactor,
     Math.max(fx.speedlines, baseDeathLines),
-    fx.speedlines > baseDeathLines ? fx.speedlineColor : '#ff235d',
+    fx.speedlines > baseDeathLines ? fx.speedlineColor : isOverdrive ? '#ffd23f' : '#ff235d',
     state.elapsed
   );
 
-  const sx = fx.shake > 0 ? (Math.random() - 0.5) * fx.shake * 2 : 0;
-  const sy = fx.shake > 0 ? (Math.random() - 0.5) * fx.shake * 2 : 0;
+  // 镜头合成偏移 = 方向性回弹冲量 + 微随机高频震动 + 死亡聚焦偏移
+  const randSx = fx.shake > 0 ? (Math.random() - 0.5) * fx.shake * 1.6 : 0;
+  const randSy = fx.shake > 0 ? (Math.random() - 0.5) * fx.shake * 1.6 : 0;
+  let focusOx = 0;
+  let focusOy = 0;
+  if (isDead && state.deathInfo) {
+    const focusK = Math.min(1, fx.deathAge * 4.5);
+    focusOx = -state.deathInfo.x * arenaScale * 0.16 * focusK;
+    focusOy = -state.deathInfo.y * arenaScale * 0.16 * focusK;
+  }
 
   ctx.save();
-  ctx.translate(cx + sx, cy + sy);
+  ctx.translate(cx + fx.kickX + randSx + focusOx, cy + fx.kickY + randSy + focusOy);
   ctx.scale(arenaScale, arenaScale);
 
-  // 2. 竞技场圆盘底色 + 精密刻度线
+  // 2. 竞技场圆盘底色 + 128 BPM 节拍呼吸同心刻度
   const arenaGrad = ctx.createRadialGradient(0, 0, 12, 0, 0, ARENA_RADIUS);
-  arenaGrad.addColorStop(0, isDead ? '#1c1122' : bulletTime ? '#0e2236' : '#11162b');
-  arenaGrad.addColorStop(0.85, '#0b0e1e');
-  arenaGrad.addColorStop(1, '#070914');
+  arenaGrad.addColorStop(0, isDead ? '#201024' : bulletTime ? '#0d263e' : theme.arenaInner);
+  arenaGrad.addColorStop(0.84, '#090c1a');
+  arenaGrad.addColorStop(1, '#060812');
   ctx.beginPath();
   ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
   ctx.fillStyle = arenaGrad;
   ctx.fill();
 
+  // 128 BPM 旋转刻度盘 & 节拍膨胀环
   ctx.save();
-  ctx.strokeStyle = bulletTime ? 'rgba(100, 232, 255, 0.16)' : 'rgba(130, 165, 255, 0.08)';
-  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(0, 0, ARENA_RADIUS - 2, 0, Math.PI * 2);
+  ctx.clip();
+
+  const gridAlpha = bulletTime ? 0.2 : 0.08 + beatPulse * 0.12;
+  ctx.strokeStyle = bulletTime ? `rgba(100, 232, 255, ${gridAlpha})` : `rgba(${theme.gridRgb}, ${gridAlpha})`;
+  ctx.lineWidth = 1.5 + beatPulse * 1.2;
   for (const frac of [0.35, 0.68]) {
     ctx.beginPath();
-    ctx.arc(0, 0, ARENA_RADIUS * frac, 0, Math.PI * 2);
+    ctx.arc(0, 0, ARENA_RADIUS * (frac + beatPulse * 0.014), 0, Math.PI * 2);
     ctx.stroke();
   }
+
+  // 随热度加速慢旋的准星十字 + 外缘 12 刻度
+  ctx.save();
+  ctx.rotate(state.elapsed * theme.rotSpeed);
+  ctx.strokeStyle = `rgba(${theme.gridRgb}, ${0.07 + beatPulse * 0.07})`;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(-ARENA_RADIUS, 0);
   ctx.lineTo(ARENA_RADIUS, 0);
   ctx.moveTo(0, -ARENA_RADIUS);
   ctx.lineTo(0, ARENA_RADIUS);
   ctx.stroke();
+
+  for (let i = 0; i < 12; i++) {
+    const a = (Math.PI * 2 * i) / 12;
+    const inner = ARENA_RADIUS - (i % 3 === 0 ? 18 : 10);
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * (ARENA_RADIUS - 2), Math.sin(a) * (ARENA_RADIUS - 2));
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // 3. 历史切弦星图（被斩碎的轨迹用淡金虚痕表示，杀手红线高亮）
+  // 3. 历史切弦星图
   const killerId = state.deathInfo ? state.deathInfo.killerId : -1;
-  ctx.save();
-  ctx.beginPath();
-  ctx.arc(0, 0, ARENA_RADIUS - 2, 0, Math.PI * 2);
-  ctx.clip();
-
   for (let i = 0; i < state.chordsHistory.length; i++) {
     const ch = state.chordsHistory[i];
     if (ch.slain && !isDead) continue;
@@ -452,10 +914,10 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.moveTo(ch.ax, ch.ay);
     ctx.lineTo(ch.bx, ch.by);
     if (isKiller) {
-      ctx.strokeStyle = 'rgba(255, 58, 108, 0.92)';
-      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = 'rgba(255, 58, 108, 0.95)';
+      ctx.lineWidth = 5;
       ctx.shadowColor = '#ff2a68';
-      ctx.shadowBlur = 18;
+      ctx.shadowBlur = 20;
     } else if (ch.slain) {
       ctx.strokeStyle = 'rgba(255, 217, 90, 0.22)';
       ctx.lineWidth = 1.5;
@@ -471,9 +933,55 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     }
     ctx.stroke();
   }
-  ctx.restore();
+  ctx.restore(); // 结束场地内裁剪
 
-  // 4. 拔刀两拍：定锚后的实时激光扫射瞄准线
+  // 3.5 居合刀光撕裂弦（高曝纯白切穿 → 沿法线向内收缩）
+  for (const st of fx.slashTears) {
+    const k = st.age / st.dur;
+    const fade = Math.max(0, 1 - k);
+    const wOuter = st.width * (1 - k * 0.85) * (k < 0.18 ? 1.45 : 1);
+    ctx.save();
+    ctx.lineCap = 'round';
+    // 色散双刃外晕
+    if (fx.chromatic > 0.1 || st.overdrive) {
+      const off = 3 + fx.chromatic * 6;
+      ctx.globalAlpha = fade * 0.55;
+      ctx.strokeStyle = '#ff1f5a';
+      ctx.lineWidth = wOuter * 0.7;
+      ctx.beginPath();
+      ctx.moveTo(st.ax - off, st.ay);
+      ctx.lineTo(st.bx - off, st.by);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38f0ff';
+      ctx.beginPath();
+      ctx.moveTo(st.ax + off, st.ay);
+      ctx.lineTo(st.bx + off, st.by);
+      ctx.stroke();
+    }
+
+    ctx.globalAlpha = fade;
+    ctx.shadowColor = st.color;
+    ctx.shadowBlur = st.overdrive ? 32 : 20;
+    ctx.strokeStyle = st.color;
+    ctx.lineWidth = wOuter;
+    ctx.beginPath();
+    ctx.moveTo(st.ax, st.ay);
+    ctx.lineTo(st.bx, st.by);
+    ctx.stroke();
+
+    // 纯白刀芯高曝闪光
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = st.coreColor;
+    ctx.lineWidth = Math.max(2, wOuter * 0.48);
+    ctx.beginPath();
+    ctx.moveTo(st.ax, st.ay);
+    ctx.lineTo(st.bx, st.by);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 4. 拔刀两拍：定锚向心吸光 + 实时激光扫射 + 穿心星芒准星锁死
   const p = state.player;
   let targetLocked = false;
   let targetBullseye = false;
@@ -490,41 +998,58 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     targetLocked = dLine <= PLAYER_RADIUS + TARGET_RADIUS + 4;
     targetBullseye = dLine <= BULLSEYE_DIST;
 
+    // 定锚向心聚能光丝（Anticipation 蓄力感）
+    ctx.save();
+    for (const sp of fx.aimSparks) {
+      const k = sp.age / sp.dur;
+      const curD = sp.maxDist * (1 - k * k);
+      const tailD = Math.min(sp.maxDist, curD + 16);
+      ctx.strokeStyle = sp.color;
+      ctx.globalAlpha = Math.sin(k * Math.PI) * 0.85;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(p.x + Math.cos(sp.angle) * tailD, p.y + Math.sin(sp.angle) * tailD);
+      ctx.lineTo(p.x + Math.cos(sp.angle) * curD, p.y + Math.sin(sp.angle) * curD);
+      ctx.stroke();
+    }
+    ctx.restore();
+
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(p.x, p.y);
     ctx.lineTo(chord.endX, chord.endY);
     if (state.overdriveReady) {
       ctx.strokeStyle = '#ffe97a';
-      ctx.lineWidth = 6.5;
+      ctx.lineWidth = targetBullseye ? 9 : 6.5;
       ctx.shadowColor = '#ff9d00';
-      ctx.shadowBlur = 24;
+      ctx.shadowBlur = 26;
     } else if (targetBullseye) {
-      ctx.strokeStyle = '#fff5b0';
-      ctx.lineWidth = 5.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 7.5;
       ctx.shadowColor = '#ffd23f';
-      ctx.shadowBlur = 22;
+      ctx.shadowBlur = 28;
     } else if (targetLocked) {
       ctx.strokeStyle = '#ffd95a';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 4.4;
       ctx.shadowColor = '#ffbe2e';
       ctx.shadowBlur = 16;
     } else {
       ctx.strokeStyle = bulletTime ? '#8ef8ff' : 'rgba(116, 240, 255, 0.85)';
-      ctx.lineWidth = bulletTime ? 3.2 : 2.6;
+      ctx.lineWidth = bulletTime ? 3.4 : 2.6;
       ctx.shadowColor = '#4de8ff';
       ctx.shadowBlur = 10;
     }
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.arc(chord.endX, chord.endY, targetLocked || state.overdriveReady ? 9 : 6, 0, Math.PI * 2);
-    ctx.fillStyle = state.overdriveReady || targetLocked ? '#ffd95a' : '#74f0ff';
+    ctx.arc(chord.endX, chord.endY, targetBullseye ? 11 : targetLocked || state.overdriveReady ? 9 : 6, 0, Math.PI * 2);
+    ctx.fillStyle = targetBullseye ? '#ffffff' : state.overdriveReady || targetLocked ? '#ffd95a' : '#74f0ff';
     ctx.fill();
 
-    const lockR = PLAYER_RADIUS + 9 + Math.sin(p.aimAge * 18) * 2.2;
-    ctx.strokeStyle = state.overdriveReady ? '#ffd23f' : targetLocked ? '#ffd95a' : '#74f0ff';
-    ctx.lineWidth = 3;
+    // 聚能锁扣环
+    const lockR = PLAYER_RADIUS + 9 + Math.sin(p.aimAge * 22) * 2.5;
+    ctx.strokeStyle = targetBullseye ? '#ffffff' : state.overdriveReady ? '#ffd23f' : targetLocked ? '#ffd95a' : '#74f0ff';
+    ctx.lineWidth = targetBullseye ? 4 : 3;
     ctx.beginPath();
     ctx.arc(p.x, p.y, lockR, 0, Math.PI * 2);
     ctx.stroke();
@@ -543,18 +1068,18 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.restore();
   }
 
-  // 6. 金色能量核
+  // 6. 金色能量核 + 穿心十字星芒准星锁死
   if (!isDead) {
     const tgt = state.target;
-    const pulse = 1 + Math.sin(tgt.pulse) * 0.12;
-    const spin = state.elapsed * 2.1;
+    const pulse = 1 + Math.sin(tgt.pulse) * 0.12 + beatPulse * 0.1;
+    const spin = state.elapsed * 2.3;
 
-    const wave = (state.elapsed * 1.4) % 1;
+    const wave = (state.elapsed * 1.45) % 1;
     ctx.save();
-    ctx.strokeStyle = `rgba(255, 214, 72, ${(1 - wave) * 0.55})`;
+    ctx.strokeStyle = `rgba(255, 214, 72, ${(1 - wave) * 0.58})`;
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(tgt.x, tgt.y, TARGET_RADIUS + wave * 28, 0, Math.PI * 2);
+    ctx.arc(tgt.x, tgt.y, TARGET_RADIUS + wave * 30, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
@@ -563,8 +1088,8 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.rotate(spin);
     ctx.scale(pulse, pulse);
     ctx.shadowColor = '#ffbe2e';
-    ctx.shadowBlur = 22;
-    ctx.fillStyle = '#ffd95a';
+    ctx.shadowBlur = targetBullseye ? 32 : 22;
+    ctx.fillStyle = targetBullseye ? '#fff7bd' : '#ffd95a';
     ctx.beginPath();
     ctx.moveTo(0, -TARGET_RADIUS);
     ctx.lineTo(TARGET_RADIUS * 0.88, 0);
@@ -573,7 +1098,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.closePath();
     ctx.fill();
 
-    ctx.fillStyle = '#fff9d6';
+    ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(0, -TARGET_RADIUS * 0.45);
     ctx.lineTo(TARGET_RADIUS * 0.4, 0);
@@ -583,18 +1108,46 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.fill();
     ctx.restore();
 
+    // 穿心死线锁死：高速旋转四角准星 + 白色星芒闪十字！
     if (targetLocked) {
       ctx.save();
+      ctx.translate(tgt.x, tgt.y);
+      ctx.rotate(-state.elapsed * (targetBullseye ? 6.5 : 3.2));
+      const lockBoxR = TARGET_RADIUS + (targetBullseye ? 14 : 11);
       ctx.strokeStyle = targetBullseye ? '#ffffff' : '#ffd95a';
-      ctx.lineWidth = targetBullseye ? 3.2 : 2.2;
-      ctx.beginPath();
-      ctx.arc(tgt.x, tgt.y, TARGET_RADIUS + 11, 0, Math.PI * 2);
-      ctx.stroke();
+      ctx.lineWidth = targetBullseye ? 3.5 : 2.2;
+      for (let i = 0; i < 4; i++) {
+        ctx.rotate(Math.PI * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(lockBoxR - 7, -lockBoxR);
+        ctx.lineTo(lockBoxR, -lockBoxR);
+        ctx.lineTo(lockBoxR, -lockBoxR + 7);
+        ctx.stroke();
+      }
+      if (targetBullseye) {
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = '#ffd23f';
+        ctx.shadowBlur = 18;
+        ctx.beginPath();
+        ctx.moveTo(-36, 0);
+        ctx.lineTo(0, -3.5);
+        ctx.lineTo(36, 0);
+        ctx.lineTo(0, 3.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(0, -36);
+        ctx.lineTo(3.5, 0);
+        ctx.lineTo(0, 36);
+        ctx.lineTo(-3.5, 0);
+        ctx.closePath();
+        ctx.fill();
+      }
       ctx.restore();
     }
   }
 
-  // 7. 猩红影子
+  // 7. 猩红影子 + 拦腰斩断飞散的半壳
   for (const g of state.ghosts) {
     const warmupRatio = Math.min(1, g.age / GHOST_WARMUP_SEC);
     const isKiller = isDead && g.id === killerId;
@@ -618,9 +1171,9 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
         const b = g.trail[i];
         const frac = i / g.trail.length;
         ctx.strokeStyle = g.armed
-          ? `rgba(255, 48, 102, ${frac * (g.dashing ? 0.78 : 0.35)})`
+          ? `rgba(255, 48, 102, ${frac * (g.dashing ? 0.82 : 0.36)})`
           : `rgba(255, 110, 148, ${frac * 0.25})`;
-        ctx.lineWidth = (g.dashing ? GHOST_RADIUS * 1.45 : GHOST_RADIUS * 0.9) * frac;
+        ctx.lineWidth = (g.dashing ? GHOST_RADIUS * 1.55 : GHOST_RADIUS * 0.9) * frac;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -635,7 +1188,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.globalAlpha = alpha;
     if (g.armed || isKiller) {
       ctx.shadowColor = isKiller ? '#ffffff' : '#ff235d';
-      ctx.shadowBlur = isKiller ? 28 : g.dashing ? 20 : 12;
+      ctx.shadowBlur = isKiller ? 30 : g.dashing ? 22 : 12;
     }
     ctx.fillStyle = isKiller ? '#ff1755' : g.dashing ? '#ff336a' : '#d9285a';
     ctx.beginPath();
@@ -665,7 +1218,68 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.restore();
   }
 
-  // 8. 玩家白球 / 炽金暴走剑刃与拖尾
+  // 被暴走拦腰斩断飞散的影子半壳
+  for (const sg of fx.slicedGhosts) {
+    const k = sg.age / sg.dur;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - k * k);
+    ctx.translate(sg.x, sg.y);
+    ctx.rotate(sg.angle);
+    ctx.fillStyle = sg.color;
+    ctx.shadowColor = '#ffd95a';
+    ctx.shadowBlur = 14;
+    ctx.beginPath();
+    if (sg.side < 0) {
+      ctx.arc(0, 0, sg.r, Math.PI, Math.PI * 2);
+    } else {
+      ctx.arc(0, 0, sg.r, 0, Math.PI);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // 炽白灼热切口边缘
+    ctx.strokeStyle = '#fff9d6';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-sg.r, 0);
+    ctx.lineTo(sg.r, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 7.5 擦弹高压锯齿闪电弧
+  for (const ga of fx.grazeArcs) {
+    const k = ga.age / ga.dur;
+    const alpha = Math.max(0, 1 - k);
+    const flicker = Math.floor(ga.age * 60) * 1.7 + ga.seed;
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.shadowColor = '#3deeff';
+    ctx.shadowBlur = 18;
+    drawLightningBolt(ctx, ga.x1, ga.y1, ga.x2, ga.y2, flicker, '#3deeff', 6 * (1 - k * 0.5), 16);
+    drawLightningBolt(ctx, ga.x1, ga.y1, ga.x2, ga.y2, flicker + 3.1, '#ffffff', 2.6, 12);
+    ctx.restore();
+  }
+
+  // 8. 玩家白球 / 炽金暴走光梭 + 幻影切片 + 撞壁压扁回弹
+  if (fx.afterimages.length > 0) {
+    ctx.save();
+    for (const af of fx.afterimages) {
+      const k = af.age / af.dur;
+      ctx.save();
+      ctx.globalAlpha = (1 - k) * 0.45;
+      ctx.translate(af.x, af.y);
+      ctx.rotate(af.angle);
+      ctx.scale(2.15 * (1 - k * 0.25), 0.62);
+      ctx.fillStyle = af.overdrive ? '#ffd23f' : '#58eeff';
+      ctx.beginPath();
+      ctx.arc(0, 0, PLAYER_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   if (p.trail.length > 1) {
     ctx.save();
     for (let i = 1; i < p.trail.length; i++) {
@@ -674,11 +1288,11 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
       const frac = i / p.trail.length;
       const goldTrail = b.overdrive || isOverdrive;
       ctx.strokeStyle = goldTrail
-        ? `rgba(255, 214, 72, ${frac * 0.95})`
+        ? `rgba(255, 214, 72, ${frac * 0.96})`
         : p.mode === 'dash'
-          ? `rgba(128, 245, 255, ${frac * 0.85})`
+          ? `rgba(128, 245, 255, ${frac * 0.88})`
           : `rgba(215, 242, 255, ${frac * 0.42})`;
-      ctx.lineWidth = (goldTrail ? PLAYER_RADIUS * 2.1 : p.mode === 'dash' ? PLAYER_RADIUS * 1.6 : PLAYER_RADIUS * 1.0) * frac;
+      ctx.lineWidth = (goldTrail ? PLAYER_RADIUS * 2.2 : p.mode === 'dash' ? PLAYER_RADIUS * 1.65 : PLAYER_RADIUS * 1.0) * frac;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -689,32 +1303,58 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   }
 
   ctx.save();
+  ctx.translate(p.x, p.y);
+  if (p.mode === 'dash') {
+    // 高速光梭拉长（2.35x 长、0.58x 扁）
+    ctx.rotate(Math.atan2(p.dashUy, p.dashUx));
+    ctx.scale(2.35, 0.58);
+  } else if (fx.squashAmt > 0.01) {
+    // 撞壁沿法线压扁回弹
+    ctx.rotate(fx.squashAngle);
+    ctx.scale(1 - fx.squashAmt * 0.42, 1 + fx.squashAmt * 0.48);
+  }
   ctx.shadowColor = isDead ? '#ff3a6c' : isOverdrive ? '#ffae00' : '#6cf3ff';
-  ctx.shadowBlur = isOverdrive ? 30 : p.mode === 'dash' ? 26 : 16;
-  ctx.fillStyle = isOverdrive ? '#fff29c' : '#ffffff';
+  ctx.shadowBlur = isOverdrive ? 32 : p.mode === 'dash' ? 28 : 16;
+  ctx.fillStyle = isOverdrive ? '#fff4a8' : '#ffffff';
   ctx.beginPath();
-  ctx.arc(p.x, p.y, isOverdrive ? PLAYER_RADIUS + 2.5 : PLAYER_RADIUS, 0, Math.PI * 2);
+  ctx.arc(0, 0, isOverdrive ? PLAYER_RADIUS + 2.5 : PLAYER_RADIUS, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
-  // 9. 竞技场外框 + 3 格斩影充能外弧槽 + 撞壁弧光
+  // 9. 竞技场外框 + 高潮 RGB 色散裂影 + 3 格斩影充能外弧 + 撞壁弧光
+  if (fx.chromatic > 0.04) {
+    const shift = fx.chromatic * 9;
+    ctx.save();
+    ctx.globalAlpha = fx.chromatic * 0.72;
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#ff1e5a';
+    ctx.beginPath();
+    ctx.arc(-shift, 0, ARENA_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#2cf0ff';
+    ctx.beginPath();
+    ctx.arc(shift, 0, ARENA_RADIUS, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.strokeStyle = isDead
-    ? 'rgba(255, 66, 114, 0.7)'
+    ? 'rgba(255, 66, 114, 0.78)'
     : isOverdrive
-      ? 'rgba(255, 214, 72, 0.95)'
-      : 'rgba(130, 224, 255, 0.45)';
-  ctx.lineWidth = isOverdrive ? 5.5 : 4;
-  ctx.shadowColor = isDead ? '#ff2a68' : isOverdrive ? '#ffae00' : '#4de8ff';
-  ctx.shadowBlur = isOverdrive ? 20 : 14;
+      ? 'rgba(255, 214, 72, 0.96)'
+      : `rgba(${theme.ringRgb}, ${0.46 + beatPulse * 0.36})`;
+  ctx.lineWidth = (isOverdrive ? 5.5 : 4) + beatPulse * 1.8;
+  ctx.shadowColor = isDead ? '#ff2a68' : isOverdrive ? '#ffae00' : theme.ringGlow;
+  ctx.shadowBlur = (isOverdrive ? 24 : 14) + beatPulse * 14;
   ctx.beginPath();
   ctx.arc(0, 0, ARENA_RADIUS, 0, Math.PI * 2);
   ctx.stroke();
   ctx.restore();
 
-  // 3 格斩影暴走充能外弧（围绕圆盘外侧 10px，直观不占版面）
   if (!isDead) {
-    const segRadius = ARENA_RADIUS + 11;
+    const segRadius = ARENA_RADIUS + 11 + beatPulse * 2;
     const gap = 0.14;
     const segSpan = (Math.PI * 2) / OVERDRIVE_MAX_CHARGE - gap;
     for (let i = 0; i < OVERDRIVE_MAX_CHARGE; i++) {
@@ -726,11 +1366,11 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
           ? '#fff3a0'
           : '#ffd23f'
         : 'rgba(140, 175, 230, 0.18)';
-      ctx.lineWidth = filled ? 5 : 3;
+      ctx.lineWidth = filled ? 5.5 : 3;
       ctx.lineCap = 'round';
       if (filled) {
         ctx.shadowColor = '#ffaa00';
-        ctx.shadowBlur = isOverdrive ? 16 : 8;
+        ctx.shadowBlur = isOverdrive ? 18 : 10;
       }
       ctx.beginPath();
       ctx.arc(0, 0, segRadius, startA, startA + segSpan);
@@ -741,18 +1381,20 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
 
   for (const wf of fx.wallFlashes) {
     const k = wf.age / wf.dur;
-    const span = 0.18 + k * 0.45;
+    const span = 0.2 + k * 0.5;
     ctx.save();
-    ctx.strokeStyle = `rgba(170, 250, 255, ${(1 - k) * 0.95})`;
-    ctx.lineWidth = 7 * (1 - k * 0.5);
+    ctx.strokeStyle = `rgba(180, 252, 255, ${(1 - k) * 0.98})`;
+    ctx.lineWidth = 8.5 * (1 - k * 0.5);
     ctx.lineCap = 'round';
+    ctx.shadowColor = '#6cf3ff';
+    ctx.shadowBlur = 16;
     ctx.beginPath();
     ctx.arc(0, 0, ARENA_RADIUS, wf.angle - span, wf.angle + span);
     ctx.stroke();
     ctx.restore();
   }
 
-  // 10. 冲击波、粒子、飘字
+  // 10. 冲击波、尖锐刀片火花、飘字
   for (const r of fx.rings) {
     const k = r.age / r.dur;
     ctx.save();
@@ -766,12 +1408,30 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   }
 
   for (const pt of fx.particles) {
+    const alpha = Math.max(0, pt.life / pt.maxLife);
     ctx.save();
-    ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+    ctx.globalAlpha = alpha;
     ctx.fillStyle = pt.color;
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-    ctx.fill();
+    const spd = Math.hypot(pt.vx, pt.vy);
+    if (pt.sharp && spd > 18) {
+      // 尖锐细长三角刀片火花（沿速度方向拉尖）
+      const ang = Math.atan2(pt.vy, pt.vx);
+      const len = Math.max(pt.size * 2.2, Math.min(34, spd * 0.075));
+      const wid = pt.size * 0.52 * (0.4 + alpha * 0.6);
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(len, 0);
+      ctx.lineTo(0, -wid);
+      ctx.lineTo(-len * 0.65, 0);
+      ctx.lineTo(0, wid);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
@@ -780,7 +1440,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     const pulse = 1 + Math.sin(fx.deathAge * 7) * 0.15;
     ctx.save();
     ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 3.5;
     ctx.beginPath();
     ctx.arc(d.x, d.y, 26 * pulse, 0, Math.PI * 2);
     ctx.stroke();
@@ -791,11 +1451,12 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     const k = f.age / f.dur;
     ctx.save();
     ctx.globalAlpha = Math.max(0, 1 - Math.pow(k, 1.8));
-    ctx.font = `900 ${f.size}px ${FONT}`;
+    ctx.font = `italic 900 ${f.size}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.shadowColor = 'rgba(0,0,0,0.85)';
-    ctx.shadowBlur = 10;
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#05060c';
+    ctx.strokeText(f.text, f.x, f.y);
     ctx.fillStyle = f.color;
     ctx.fillText(f.text, f.x, f.y);
     ctx.restore();
@@ -803,10 +1464,10 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
 
   ctx.restore(); // 结束场地坐标系
 
-  // 详情页顶部模式胶囊（安全区内）
+  // 详情页顶部模式胶囊
   drawDetailModeBar(ctx, layout, state, archive);
 
-  // 11. 顶部日漫风巨型 HUD（适配安全区，Feed 绝不撞右侧与底部宿主栏）
+  // 11. 顶部日漫风巨型 HUD
   const maxBannerW = Math.max(260, layout.w - 36);
   if (!isDead) {
     const rounds = state.collectedCount;
@@ -821,7 +1482,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.textBaseline = 'top';
 
     const numY = layout.hudTop + 48;
-    const numScale = fx.tauntPopAge < 0.24 ? mangaSlamScale(fx.tauntPopAge, 1.32) : 1;
+    const numScale = (fx.tauntPopAge < 0.24 ? mangaSlamScale(fx.tauntPopAge, 1.35) : 1) + beatPulse * 0.04;
     ctx.save();
     ctx.translate(cx, numY);
     ctx.rotate(-0.04);
@@ -834,9 +1495,9 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.strokeStyle = '#05060c';
     ctx.lineWidth = 13;
     ctx.strokeText(`${rounds}`, 0, 0);
-    ctx.fillStyle = isOverdrive ? '#ffe268' : rounds > 0 ? '#ff3a6c' : '#ffffff';
-    ctx.shadowColor = isOverdrive ? 'rgba(255,190,40,0.6)' : rounds > 0 ? 'rgba(255,46,104,0.5)' : 'rgba(110,235,255,0.35)';
-    ctx.shadowBlur = 18;
+    ctx.fillStyle = isOverdrive ? '#ffe268' : heatTier >= 3 ? '#ffd95a' : rounds > 0 ? '#ff3a6c' : '#ffffff';
+    ctx.shadowColor = isOverdrive || heatTier >= 3 ? 'rgba(255,190,40,0.65)' : rounds > 0 ? 'rgba(255,46,104,0.55)' : 'rgba(110,235,255,0.35)';
+    ctx.shadowBlur = 20;
     ctx.fillText(`${rounds}`, 0, 0);
     ctx.restore();
 
@@ -994,7 +1655,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   if (fx.screenFlash > 0) {
     ctx.save();
     ctx.fillStyle = fx.flashColor;
-    ctx.globalAlpha = fx.screenFlash * 0.24;
+    ctx.globalAlpha = fx.screenFlash * 0.26;
     ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
     ctx.restore();
   }

@@ -9,7 +9,7 @@ import {
   updateFx,
   renderGame,
 } from '../core/renderer.js';
-import { consumeGameEvents } from '../core/session-fx.js';
+import { consumeGameEvents, onDashLaunch } from '../core/session-fx.js';
 import { unlockAudio, playSfx, vibrate } from '../core/audio.js';
 
 export function createFeedScene(shared) {
@@ -44,6 +44,7 @@ export function createFeedScene(shared) {
         const ay = (designPt.y - layout.arenaCy) / layout.arenaScale;
         spawnTapRipple(fx, ax, ay);
       }
+      onDashLaunch(shared);
       playSfx('dash', 0.85);
       vibrate('medium');
     }
@@ -81,14 +82,14 @@ export function createFeedScene(shared) {
       const { state, fx } = shared;
       if (fx.hitstop > 0) {
         fx.hitstop = Math.max(0, fx.hitstop - dt);
-        updateFx(fx, dt * 0.25, state.phase === 'gameover');
+        updateFx(fx, dt * 0.25, state.phase === 'gameover', state, dt);
         return;
       }
       if (state.phase === 'playing') {
         const events = stepGame(state, dt);
         consumeGameEvents(shared, events, layout);
       }
-      updateFx(fx, dt, state.phase === 'gameover');
+      updateFx(fx, dt, state.phase === 'gameover', state);
     },
     render(ctx) {
       if (!layout) return;
