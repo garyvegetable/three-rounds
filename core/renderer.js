@@ -8,6 +8,7 @@ import {
   GHOST_WARMUP_SEC,
   BULLSEYE_DIST,
   OVERDRIVE_MAX_CHARGE,
+  OVERDRIVE_SHOCKWAVE_RADIUS,
   getAimChord,
   distPointToSegment,
 } from './engine.js';
@@ -124,7 +125,7 @@ export function buildArenaLayout(safeBox, isDetail) {
   const h = box.bottom - box.top;
   const cx = (box.left + box.right) * 0.5;
 
-  const topReserve = isDetail ? 268 : 230;
+  const topReserve = isDetail ? 290 : 254;
   const bottomReserve = isDetail ? 156 : 128;
   const availW = Math.max(240, w - 28);
   const availH = Math.max(240, h - topReserve - bottomReserve);
@@ -1047,6 +1048,23 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.fillStyle = targetBullseye ? '#ffffff' : state.overdriveReady || targetLocked ? '#ffd95a' : '#74f0ff';
     ctx.fill();
 
+    // 无敌暴走就绪时：在激光落点画出半透明 220px 金环清屏预览圈，一眼看懂落地炸碎哪一片红影！
+    if (state.overdriveReady) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, ARENA_RADIUS - 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.setLineDash([10, 10]);
+      ctx.strokeStyle = 'rgba(255, 217, 90, 0.58)';
+      ctx.fillStyle = 'rgba(255, 198, 56, 0.08)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(chord.endX, chord.endY, OVERDRIVE_SHOCKWAVE_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 聚能锁扣环
     const lockR = PLAYER_RADIUS + 9 + Math.sin(p.aimAge * 22) * 2.5;
     ctx.strokeStyle = targetBullseye ? '#ffffff' : state.overdriveReady ? '#ffd23f' : targetLocked ? '#ffd95a' : '#74f0ff';
@@ -1201,8 +1219,32 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.arc(g.x, g.y, GHOST_RADIUS * 0.4, 0, Math.PI * 2);
     ctx.fill();
 
+    // 无敌暴走就绪/进行时：把全场红影直接标成“金色十字斩杀猎物”，玩家一眼秒懂别躲直接砍！
+    if (isOverdrive && !isDead) {
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      const pulseR = GHOST_RADIUS + 9 + Math.sin(state.elapsed * 16) * 2.5;
+      ctx.strokeStyle = '#ffe97a';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // 金色 ✕ 猎物十字标
+      const cross = GHOST_RADIUS + 3;
+      ctx.strokeStyle = '#fff9d6';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(-cross * 0.65, -cross * 0.65);
+      ctx.lineTo(cross * 0.65, cross * 0.65);
+      ctx.moveTo(cross * 0.65, -cross * 0.65);
+      ctx.lineTo(-cross * 0.65, cross * 0.65);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // 凝神子弹时间下：给活跃影子罩上一层冷青色时间缓速环，直观呈现“它变慢了！”
-    if (g.armed && focusAmt > 0.22 && !isDead) {
+    if (g.armed && focusAmt > 0.22 && !isDead && !isOverdrive) {
       ctx.strokeStyle = `rgba(98, 240, 255, ${focusAmt * 0.72})`;
       ctx.lineWidth = 2.2;
       ctx.beginPath();
@@ -1496,7 +1538,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   const maxBannerW = Math.max(260, layout.w - 36);
   if (!isDead) {
     const rounds = state.collectedCount;
-    const taunt = isOverdrive ? '暴走就绪 · 下一刀斩碎影子！' : getRoundTaunt(rounds);
+    const taunt = isOverdrive ? '无敌已满！直接往红影砍！' : getRoundTaunt(rounds);
     if (fx.lastTauntText !== taunt) {
       fx.lastTauntText = taunt;
       fx.tauntPopAge = 0;
@@ -1545,7 +1587,56 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     const sub = bulletTime
       ? '⚡ 凝神子弹时间 · 看穿了，出刀！'
       : `得分 ${state.score}  ·  穿心 ${state.bullseyeCount}  ·  斩影 ${state.slayCount}`;
-    ctx.fillText(sub, cx, layout.hudTop + 186);
+    ctx.fillText(sub, cx, layout.hudTop + 184);
+
+    // 眼皮底下的 4 格「无敌清屏剑气槽」：一眼看懂怎么攒无敌、差几格满
+    const barY = layout.hudTop + 224;
+    const gemCount = OVERDRIVE_MAX_CHARGE;
+    const gemGap = 28;
+    const filledCount = isOverdrive ? gemCount : state.overdriveCharge;
+    const labelText = isOverdrive
+      ? '无敌清屏就绪 · 撞红影即斩'
+      : `无敌剑气 ${filledCount}/${gemCount}（吃核+1 穿心/擦弹+2）`;
+
+    ctx.save();
+    const gemsWidth = (gemCount - 1) * gemGap + 16;
+    ctx.font = `800 18px ${FONT}`;
+    const textW = ctx.measureText(labelText).width;
+    const totalW = gemsWidth + 14 + textW;
+    const startX = cx - totalW * 0.5 + 8;
+
+    for (let i = 0; i < gemCount; i++) {
+      const gx = startX + i * gemGap;
+      const lit = i < filledCount;
+      const r = isOverdrive ? 9.5 + Math.sin(state.elapsed * 14 + i) * 1.4 : lit ? 9 : 7.5;
+      ctx.save();
+      ctx.translate(gx, barY);
+      ctx.beginPath();
+      ctx.moveTo(0, -r);
+      ctx.lineTo(r * 0.85, 0);
+      ctx.lineTo(0, r);
+      ctx.lineTo(-r * 0.85, 0);
+      ctx.closePath();
+      if (lit) {
+        ctx.fillStyle = isOverdrive ? '#fff5a6' : '#ffd23f';
+        ctx.shadowColor = '#ffaa00';
+        ctx.shadowBlur = isOverdrive ? 16 : 8;
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(20, 28, 52, 0.9)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(130, 175, 240, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = isOverdrive ? '#ffe878' : 'rgba(218, 232, 255, 0.86)';
+    ctx.fillText(labelText, startX + gemsWidth + 6, barY);
+    ctx.restore();
 
     const hint = getGuideHint(state.collectedCount, p.mode);
     if (hint) {

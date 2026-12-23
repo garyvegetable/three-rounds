@@ -28,6 +28,7 @@ import {
   getGrazeFloater,
   getOverdriveReadyText,
   getSlayFloater,
+  getShockwaveFloater,
 } from './copy.js';
 
 // Beat 2 出刀瞬间调用：居合撕裂刀光 + 方向反冲震屏 + 起刀尖锐火花
@@ -107,7 +108,8 @@ export function consumeGameEvents(shared, events, layout) {
       } else {
         triggerZoomPunch(fx, 0.03);
         addDirectionalKick(fx, p.dashUx, p.dashUy, 9);
-        spawnFloater(fx, ev.x, ev.y - 16, `+${ev.gain}`, '#ffe275', 32);
+        const chargeTag = ev.chargeGain > 0 ? ` 剑气+${ev.chargeGain}` : '';
+        spawnFloater(fx, ev.x, ev.y - 16, `+${ev.gain}${chargeTag}`, '#ffe275', 28);
       }
 
       fx.shake = Math.max(fx.shake, ev.bullseye ? 13 : 6);
@@ -188,6 +190,57 @@ export function consumeGameEvents(shared, events, layout) {
         dateKey: state.dateKey,
         finished: false,
       });
+    } else if (ev.type === 'overdrive_shockwave') {
+      // 暴走落地引爆大半屏 220px 炽金清场冲击波！
+      spawnRing(fx, ev.x, ev.y, '#fff5b0', ev.radius, 0.45, 9);
+      spawnRing(fx, ev.x, ev.y, '#ffaa00', ev.radius * 0.85, 0.36, 5);
+      spawnParticles(fx, ev.x, ev.y, '#ffd95a', 26, 420, 6.2);
+      triggerZoomPunch(fx, 0.085);
+      triggerChromatic(fx, 0.85);
+      fx.shake = Math.max(fx.shake, 14);
+      fx.screenFlash = Math.max(fx.screenFlash, 0.78);
+      fx.flashColor = '#ffd23f';
+
+      if (ev.blasted && ev.blasted.length > 0) {
+        spawnImpactFrame(fx, {
+          dur: 0.06,
+          ax: p.dashStartX,
+          ay: p.dashStartY,
+          bx: ev.x,
+          by: ev.y,
+          fx: ev.x,
+          fy: ev.y,
+          accent: '#ffae00',
+        });
+        for (const b of ev.blasted) {
+          const cutA = Math.atan2(b.y - ev.y, b.x - ev.x);
+          spawnSlicedGhost(fx, b.x, b.y, cutA, '#ff235d');
+          spawnParticles(fx, b.x, b.y, '#ff336a', 14, 340, 5.5);
+          spawnRing(fx, b.x, b.y, '#fff5b0', 74, 0.32, 4);
+        }
+        spawnMangaSlam(fx, {
+          text: getShockwaveFloater(ev.blasted.length),
+          x: cx,
+          y: slamY,
+          size: 86,
+          color: '#fff9d6',
+          accent: '#ff8a00',
+          angle: -0.07,
+          dur: 0.78,
+        });
+        triggerSpeedlines(fx, 1.15, '#ffd95a');
+        fx.hitstop = Math.max(fx.hitstop, 0.08);
+        playSfx('slay', 0.95);
+        vibrate('heavy');
+        cloud.recordRun({
+          rounds: state.collectedCount,
+          score: state.score,
+          slays: state.slayCount,
+          mode: state.mode,
+          dateKey: state.dateKey,
+          finished: false,
+        });
+      }
     } else if (ev.type === 'wall') {
       const ang = Math.atan2(ev.y, ev.x);
       spawnWallFlash(fx, ang);

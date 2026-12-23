@@ -38,12 +38,18 @@ export function getGrazeFloater(streak, totalGrazes) {
 }
 
 export function getOverdriveReadyText() {
-  return '斩影就绪！';
+  return '无敌就绪！砍红影！';
 }
 
 export function getSlayFloater(streak, bonus) {
   if (streak >= 2) return `连斩 ×${streak}!`;
-  return `斩！+${bonus}`;
+  return `斩碎！+${bonus}`;
+}
+
+export function getShockwaveFloater(count) {
+  if (count >= 4) return `金环清屏 ×${count}!!`;
+  if (count >= 2) return `金环清场 ×${count}!`;
+  return '金环震碎！';
 }
 
 export function getDeathTaunt(deathInfo) {

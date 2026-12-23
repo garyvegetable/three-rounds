@@ -17,9 +17,10 @@ export const MAX_PRE_DASH_RECORD_SEC = 1.45; // 发呆截断上限，保持残�
 
 export const HIT_DIST = PLAYER_RADIUS + GHOST_RADIUS - 4; // 4px 宽容度，绝不冤死
 export const GRAZE_DIST = HIT_DIST + 38; // 极限擦弹判定环
-export const SLAY_DIST = PLAYER_RADIUS + GHOST_RADIUS + 10; // 暴走斩影宽容斩杀半径
+export const SLAY_DIST = PLAYER_RADIUS + GHOST_RADIUS + 14; // 暴走斩影宽容斩杀半径
+export const OVERDRIVE_SHOCKWAVE_RADIUS = 220; // 暴走落地引爆的大半屏炽金清场冲击波半径
 export const BULLSEYE_DIST = 11; // 激光穿心暴击距离阈值
-export const OVERDRIVE_MAX_CHARGE = 3; // 3 次穿心或擦弹充能满格，触发斩影暴走
+export const OVERDRIVE_MAX_CHARGE = 4; // 普通吃核+1、穿心/擦弹+2，满4格触发无敌斩影+金环清场
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -291,13 +292,16 @@ export function createGameState({
   };
 }
 
-function addOverdriveCharge(state, events) {
-  if (state.overdriveReady || state.player.overdriveActive) return;
-  state.overdriveCharge = Math.min(OVERDRIVE_MAX_CHARGE, state.overdriveCharge + 1);
+function addOverdriveCharge(state, events, amount = 1) {
+  if (state.overdriveReady || state.player.overdriveActive || amount <= 0) return 0;
+  const before = state.overdriveCharge;
+  state.overdriveCharge = Math.min(OVERDRIVE_MAX_CHARGE, state.overdriveCharge + amount);
+  const gained = state.overdriveCharge - before;
   if (state.overdriveCharge >= OVERDRIVE_MAX_CHARGE) {
     state.overdriveReady = true;
     events.push({ type: 'overdrive_ready' });
   }
+  return gained;
 }
 
 /**
@@ -611,8 +615,8 @@ export function stepGame(state, dt) {
     state.collectedCount += 1;
     if (bullseye) {
       state.bullseyeCount += 1;
-      addOverdriveCharge(state, events);
     }
+    const chargeGain = addOverdriveCharge(state, events, bullseye ? 2 : 1);
     const baseGain = 100 + state.ghosts.length * 25;
     const gain = bullseye ? baseGain * 2 : baseGain;
     state.score += gain;
@@ -623,6 +627,7 @@ export function stepGame(state, dt) {
       y: ty,
       gain,
       bullseye,
+      chargeGain,
       comboIndex: state.collectedCount,
     });
     state.target = spawnNextTarget(state);
@@ -710,7 +715,7 @@ export function stepGame(state, dt) {
       p.grazedIds.add(g.id);
       p.dashGrazes += 1;
       state.grazeCount += 1;
-      addOverdriveCharge(state, events);
+      const chargeGain = addOverdriveCharge(state, events, 2);
       const grazeBonus = 50 * p.dashGrazes;
       state.score += grazeBonus;
       const ageSec = Math.max(1, Math.round(state.elapsed - g.bornAt));
@@ -720,6 +725,7 @@ export function stepGame(state, dt) {
         ageSec,
         streak: p.dashGrazes,
         bonus: grazeBonus,
+        chargeGain,
         x: (p.x + g.x) * 0.5,
         y: (p.y + g.y) * 0.5,
         px: p.x,
@@ -730,8 +736,33 @@ export function stepGame(state, dt) {
     }
   }
 
-  // 4. 撞壁结算：更新跨刀 DDA 系数 + 解除暴走态 + 若本刀吃到了金核则封存为新影子
+  // 4. 撞壁结算：若本刀为暴走无敌斩，落地引爆大半屏炽金冲击波震碎周围红影！
   if (landedThisStep) {
+    if (wasOverdriveDash) {
+      const blasted = [];
+      for (let i = state.ghosts.length - 1; i >= 0; i--) {
+        const g = state.ghosts[i];
+        if (Math.hypot(g.x - p.x, g.y - p.y) <= OVERDRIVE_SHOCKWAVE_RADIUS) {
+          state.ghosts.splice(i, 1);
+          const hist = state.chordsHistory.find((c) => c.id === g.id);
+          if (hist) hist.slain = true;
+          state.slayCount += 1;
+          p.dashSlays += 1;
+          const bonus = 300 * p.dashSlays;
+          state.score += bonus;
+          blasted.push({ id: g.id, x: g.x, y: g.y, bonus });
+        }
+      }
+      events.push({
+        type: 'overdrive_shockwave',
+        x: p.x,
+        y: p.y,
+        radius: OVERDRIVE_SHOCKWAVE_RADIUS,
+        blasted,
+        totalSlaysThisDash: p.dashSlays,
+      });
+    }
+
     p.overdriveActive = false;
     updateDdaAfterDash(state, rec.collectedThisRound, state.dda ? state.dda.lastAimDuration : 0);
     events.push({ type: 'wall', x: p.x, y: p.y });
