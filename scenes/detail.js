@@ -130,7 +130,7 @@ export function createDetailScene(shared) {
     update(dt) {
       const { state, fx } = shared;
 
-      // 详情页专属：aim 状态按住超过 120ms 自动切入 0.35x 子弹时间，最多 1.8 秒
+      // 详情页专属：aim 状态按住超过 120ms 立即主动激活满格凝神子弹时间，最多 2.2 秒
       if (
         down &&
         down.startedInAim &&
@@ -142,13 +142,14 @@ export function createDetailScene(shared) {
         }
         if (bulletTimeActive) {
           bulletTimeUsed += dt;
-          if (bulletTimeUsed >= BULLET_TIME_MAX_SEC) {
+          if (bulletTimeUsed >= 2.2) {
             bulletTimeActive = false;
           }
         }
       } else {
         bulletTimeActive = false;
       }
+      state.manualFocus = bulletTimeActive;
 
       if (fx.hitstop > 0) {
         fx.hitstop = Math.max(0, fx.hitstop - dt);
@@ -156,12 +157,11 @@ export function createDetailScene(shared) {
         return;
       }
 
-      const simDt = bulletTimeActive ? dt * 0.35 : dt;
       if (state.phase === 'playing') {
-        const events = stepGame(state, simDt);
+        const events = stepGame(state, dt);
         consumeGameEvents(shared, events, layout);
       }
-      updateFx(fx, simDt, state.phase === 'gameover', state);
+      updateFx(fx, dt, state.phase === 'gameover', state);
     },
     render(ctx) {
       if (!layout) return;

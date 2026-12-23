@@ -781,7 +781,8 @@ function renderImpactFrameOverlay(ctx, imp, cx, cy, arenaScale, arenaR) {
 export function renderGame(ctx, state, fx, layout, opts = {}) {
   const bestRounds = opts.bestRounds || 0;
   const archive = opts.archive || null;
-  const bulletTime = Boolean(opts.bulletTime);
+  const focusAmt = Math.max(state.focusBulletTime || 0, opts.bulletTime ? 1 : 0);
+  const bulletTime = focusAmt > 0.18;
   const cx = layout.arenaCx;
   const cy = layout.arenaCy;
   const isDead = state.phase === 'gameover';
@@ -789,9 +790,9 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   const heatTier = getHeatTier(state.collectedCount);
   const theme = HEAT_THEMES[heatTier];
 
-  // 128 BPM 节拍脉冲（每拍峰值 1 → 迅速指数回落至 0）
+  // 128 BPM 节拍脉冲（凝神子弹时间期间节奏微放缓）
   const beatPhase = (state.elapsed % BPM_PERIOD) / BPM_PERIOD;
-  const beatPulse = isDead ? 0 : Math.pow(1 - beatPhase, 3.2);
+  const beatPulse = isDead ? 0 : Math.pow(1 - beatPhase, 3.2) * (1 - focusAmt * 0.55);
 
   // 镜头 Zoom Punch + 死亡镜头推进特写
   const deathZoom = isDead ? Math.min(0.09, fx.deathAge * 0.36) : 0;
@@ -1200,6 +1201,15 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.arc(g.x, g.y, GHOST_RADIUS * 0.4, 0, Math.PI * 2);
     ctx.fill();
 
+    // 凝神子弹时间下：给活跃影子罩上一层冷青色时间缓速环，直观呈现“它变慢了！”
+    if (g.armed && focusAmt > 0.22 && !isDead) {
+      ctx.strokeStyle = `rgba(98, 240, 255, ${focusAmt * 0.72})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(g.x, g.y, GHOST_RADIUS + 6, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     if (g.armed && g.state === 'aim') {
       ctx.strokeStyle = '#ff98b5';
       ctx.lineWidth = 2;
@@ -1354,6 +1364,21 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   ctx.restore();
 
   if (!isDead) {
+    // 居合凝神 · 子弹时间逆转冰蓝刻度环（自动或长按触发时浮现，极具主角技仪式感）
+    if (focusAmt > 0.08) {
+      ctx.save();
+      ctx.rotate(-state.elapsed * 0.55);
+      ctx.setLineDash([12, 16]);
+      ctx.strokeStyle = `rgba(110, 242, 255, ${focusAmt * 0.68})`;
+      ctx.lineWidth = 3.2;
+      ctx.shadowColor = '#3deeff';
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      ctx.arc(0, 0, ARENA_RADIUS + 23, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const segRadius = ARENA_RADIUS + 11 + beatPulse * 2;
     const gap = 0.14;
     const segSpan = (Math.PI * 2) / OVERDRIVE_MAX_CHARGE - gap;
@@ -1518,7 +1543,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.font = `700 20px ${FONT}`;
     ctx.fillStyle = bulletTime ? '#8ef8ff' : 'rgba(140, 236, 255, 0.78)';
     const sub = bulletTime
-      ? '⚡ 子弹时间微调中 · 松手斩出'
+      ? '⚡ 凝神子弹时间 · 看穿了，出刀！'
       : `得分 ${state.score}  ·  穿心 ${state.bullseyeCount}  ·  斩影 ${state.slayCount}`;
     ctx.fillText(sub, cx, layout.hudTop + 186);
 
@@ -1656,6 +1681,17 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.save();
     ctx.fillStyle = fx.flashColor;
     ctx.globalAlpha = fx.screenFlash * 0.26;
+    ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
+    ctx.restore();
+  }
+
+  // 凝神子弹时间边缘聚焦暗角（把视线压向圆盘中心）
+  if (focusAmt > 0.12 && !isDead) {
+    ctx.save();
+    const vig = ctx.createRadialGradient(cx, cy, layout.arenaR * 0.85, cx, cy, DESIGN_H * 0.72);
+    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vig.addColorStop(1, `rgba(4, 24, 44, ${focusAmt * 0.42})`);
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, DESIGN_W, DESIGN_H);
     ctx.restore();
   }

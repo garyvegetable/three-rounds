@@ -6,9 +6,9 @@ export const GHOST_RADIUS = 11;
 export const TARGET_RADIUS = 18;
 export const TRACK_RADIUS = ARENA_RADIUS - PLAYER_RADIUS;
 
-export const ORBIT_ANGULAR_SPEED = 1.85; // rad/s，贴壁滑行速度
+export const ORBIT_ANGULAR_SPEED = 1.85; // rad/s，标准基准贴壁滑行速度
 export const AIM_MAX_SWEEP = 1.15; // rad（约 ±65.9°），覆盖全场 97% 有效区域
-export const AIM_SWEEP_SPEED = 2.45; // rad/s，拔刀扫线速度
+export const AIM_SWEEP_SPEED = 2.45; // rad/s，标准基准拔刀扫线速度
 export const DASH_SPEED = 1040; // px/s，凌厉斩出速度
 
 export const GHOST_WARMUP_SEC = 0.85; // 残影出生预警期，绝不贴脸秒杀
@@ -18,8 +18,107 @@ export const MAX_PRE_DASH_RECORD_SEC = 1.45; // 发呆截断上限，保持残�
 export const HIT_DIST = PLAYER_RADIUS + GHOST_RADIUS - 4; // 4px 宽容度，绝不冤死
 export const GRAZE_DIST = HIT_DIST + 38; // 极限擦弹判定环
 export const SLAY_DIST = PLAYER_RADIUS + GHOST_RADIUS + 10; // 暴走斩影宽容斩杀半径
-export const BULLSEYE_DIST = 10; // 激光穿心暴击距离阈值
+export const BULLSEYE_DIST = 11; // 激光穿心暴击距离阈值
 export const OVERDRIVE_MAX_CHARGE = 3; // 3 次穿心或擦弹充能满格，触发斩影暴走
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * clamp(t, 0, 1);
+}
+
+/**
+ * 阶梯难度曲线 + 隐形动态降难（DDA）参数表：
+ * - 回合 0~2（破冰期）：低扫速 + 慢影子 + 宽松触发，第 1 刀稳中
+ * - 回合 3~7（爬坡期）：平滑提速至标准强度
+ * - 回合 8+（修罗场）：逐步冲刺到高手极限
+ * - assist (0~1)：当玩家近期瞄准耗时过长或连续空刀时，隐形下调扫速与影子速，并提前拉起凝神子弹时间
+ */
+export function getDifficultyProfile(state) {
+  const rounds = state ? state.collectedCount || 0 : 0;
+  const assist = state && state.dda ? clamp(state.dda.assist || 0, 0, 1) : 0;
+
+  let baseOrbit;
+  let baseSweep;
+  let baseGhostScale;
+
+  if (rounds <= 2) {
+    const t = rounds / 2;
+    baseOrbit = lerp(1.32, 1.52, t);
+    baseSweep = lerp(1.42, 1.72, t);
+    baseGhostScale = lerp(0.66, 0.78, t);
+  } else if (rounds <= 7) {
+    const t = (rounds - 2) / 5;
+    baseOrbit = lerp(1.52, 1.85, t);
+    baseSweep = lerp(1.72, 2.38, t);
+    baseGhostScale = lerp(0.78, 1.0, t);
+  } else {
+    const t = Math.min(1, (rounds - 7) / 8);
+    baseOrbit = lerp(1.85, 2.12, t);
+    baseSweep = lerp(2.38, 2.82, t);
+    baseGhostScale = lerp(1.0, 1.16, t);
+  }
+
+  // DDA 托底：最多温柔下调 25% 扫速与影子速，且绝不削弱高手连斩上限
+  const ddaMult = 1 - assist * 0.25;
+  const orbitSpeed = baseOrbit * (1 - assist * 0.14);
+  const sweepSpeed = Math.max(1.12, baseSweep * ddaMult);
+  const ghostTimeScale = Math.max(0.55, baseGhostScale * ddaMult);
+  // 凝神子弹时间自动触发门槛：正常 0.95s，玩家瞄准吃力时提前到 0.60s
+  const focusTriggerSec = lerp(0.95, 0.6, assist);
+  // 扫过金核时的隐形准星磁吸倍率（越吃力吸附越稳）
+  const stickyMult = lerp(0.6, 0.46, assist);
+
+  return {
+    rounds,
+    assist,
+    orbitSpeed,
+    sweepSpeed,
+    ghostTimeScale,
+    focusTriggerSec,
+    stickyMult,
+  };
+}
+
+function updateDdaAfterDash(state, collected, aimDuration) {
+  const dda = state.dda;
+  if (!dda) return;
+
+  if (Number.isFinite(aimDuration) && aimDuration > 0) {
+    dda.recentAimTimes.push(Math.min(4.5, aimDuration));
+    if (dda.recentAimTimes.length > 4) dda.recentAimTimes.shift();
+  }
+
+  if (collected) {
+    dda.missStreak = 0;
+    if (aimDuration > 0 && aimDuration <= 0.95) {
+      dda.fastHitStreak += 1;
+    } else {
+      dda.fastHitStreak = 0;
+    }
+  } else {
+    dda.missStreak += 1;
+    dda.fastHitStreak = 0;
+  }
+
+  const avgAim =
+    dda.recentAimTimes.length > 0
+      ? dda.recentAimTimes.reduce((s, v) => s + v, 0) / dda.recentAimTimes.length
+      : 0;
+
+  // 慢瞄（>1.35s）或连续空刀推高托底系数；连续快速一刀命中则迅速恢复全速
+  const slowScore = clamp((avgAim - 1.35) / 1.35, 0, 1);
+  const missScore = clamp(dda.missStreak * 0.35, 0, 0.85);
+  let targetAssist = clamp(Math.max(slowScore, missScore), 0, 1);
+
+  if (dda.fastHitStreak >= 2) {
+    targetAssist = Math.max(0, targetAssist - 0.55);
+  }
+
+  dda.assist = clamp(lerp(dda.assist, targetAssist, targetAssist > dda.assist ? 0.65 : 0.45), 0, 1);
+}
 
 export function getTodayKey(date = new Date()) {
   const y = date.getFullYear();
@@ -81,15 +180,20 @@ function spawnNextTarget(state) {
   const prevX = state.target ? state.target.x : 0;
   const prevY = state.target ? state.target.y : 0;
 
+  // 前 2 回合优先刷在中圈好打安全区，避免新手遇贴墙极端角度
+  const rounds = state.collectedCount || 0;
+  const minFrac = rounds < 2 ? 0.16 : 0.14;
+  const maxFrac = rounds < 2 ? 0.42 : rounds < 5 ? 0.56 : 0.68;
+
   let best = { x: 0, y: 0 };
   for (let attempt = 0; attempt < 24; attempt++) {
-    const r = (0.14 + 0.56 * Math.sqrt(rng())) * ARENA_RADIUS;
+    const r = (minFrac + (maxFrac - minFrac) * Math.sqrt(rng())) * ARENA_RADIUS;
     const a = rng() * Math.PI * 2;
     const x = Math.cos(a) * r;
     const y = Math.sin(a) * r;
     const dPlayer = Math.hypot(x - px, y - py);
     const dPrev = Math.hypot(x - prevX, y - prevY);
-    if (dPlayer >= ARENA_RADIUS * 0.65 && dPrev >= ARENA_RADIUS * 0.35) {
+    if (dPlayer >= ARENA_RADIUS * 0.62 && dPrev >= ARENA_RADIUS * 0.34) {
       best = { x, y };
       break;
     }
@@ -133,6 +237,15 @@ export function createGameState({
     slayCount: 0,
     overdriveCharge: 0,
     overdriveReady: false,
+    focusBulletTime: 0, // 0~1：居合凝神自动子弹时间强度（瞄准超时 / 影子贴脸感应 / 详情页按住）
+    manualFocus: false, // 详情页按住屏幕主动开启凝神
+    dda: {
+      assist: 0,
+      recentAimTimes: [],
+      missStreak: 0,
+      fastHitStreak: 0,
+      lastAimDuration: 0,
+    },
     nextGhostId: 1,
     player: {
       mode: 'orbit', // 'orbit' | 'aim' | 'dash'
@@ -213,6 +326,9 @@ export function triggerTap(state) {
 
   if (p.mode === 'aim') {
     const chord = getAimChord(p, TRACK_RADIUS);
+    if (state.dda) state.dda.lastAimDuration = p.aimAge;
+    state.focusBulletTime = 0;
+    state.manualFocus = false;
     p.mode = 'dash';
     p.dashStartX = p.x;
     p.dashStartY = p.y;
@@ -330,6 +446,7 @@ function commitGhost(state) {
     id,
     bornAt: state.elapsed,
     age: 0,
+    playTime: 0,
     armed: false,
     duration,
     points: trimmed,
@@ -377,18 +494,60 @@ export function stepGame(state, dt) {
   const prevX = p.x;
   const prevY = p.y;
   const wasOverdriveDash = p.mode === 'dash' && p.overdriveActive;
+  const diff = getDifficultyProfile(state);
+
+  // 0. 居合凝神 · 自动子弹时间（瞄准耗时超过阈值 / 影子逼近危险距离 / 详情页按住触发）
+  let desiredFocus = 0;
+  if (p.mode === 'aim') {
+    if (state.manualFocus) {
+      desiredFocus = 1;
+    } else {
+      if (p.aimAge >= diff.focusTriggerSec) {
+        desiredFocus = Math.max(desiredFocus, clamp((p.aimAge - diff.focusTriggerSec) / 0.35, 0, 1));
+      }
+      // 死神本能感应：瞄准时有活跃影子贴近 110px 以内，自动拉起子弹时间给你留出刀反应
+      for (let i = 0; i < state.ghosts.length; i++) {
+        const g = state.ghosts[i];
+        if (!g.armed) continue;
+        const dNear = Math.hypot(g.x - p.x, g.y - p.y);
+        if (dNear < 110) {
+          desiredFocus = Math.max(desiredFocus, clamp((110 - dNear) / 48, 0.45, 0.92));
+        }
+      }
+    }
+    const rate = desiredFocus > state.focusBulletTime ? 7.5 : 4.5;
+    state.focusBulletTime += (desiredFocus - state.focusBulletTime) * Math.min(1, rate * safeDt);
+  } else {
+    state.focusBulletTime = Math.max(0, state.focusBulletTime - safeDt * 12);
+  }
 
   // 1. 推进玩家运动
   let landedThisStep = false;
   if (p.mode === 'orbit') {
-    const speedScale = 1 + Math.min(0.32, state.ghosts.length * 0.014);
-    p.angle += p.orbitDir * ORBIT_ANGULAR_SPEED * speedScale * safeDt;
+    p.angle += p.orbitDir * diff.orbitSpeed * safeDt;
     p.x = Math.cos(p.angle) * TRACK_RADIUS;
     p.y = Math.sin(p.angle) * TRACK_RADIUS;
   } else if (p.mode === 'aim') {
     p.aimAge += safeDt;
-    const sweepScale = 1 + Math.min(0.28, state.ghosts.length * 0.012);
-    p.aimOffset += p.aimSweepDir * AIM_SWEEP_SPEED * sweepScale * safeDt;
+
+    // 隐形准星吸附（Sticky Aim）：激光扫进金核命中带时减速咬住，滑出立刻恢复
+    const curChord = getAimChord(p, TRACK_RADIUS);
+    const dLine = distPointToSegment(
+      state.target.x,
+      state.target.y,
+      p.x,
+      p.y,
+      curChord.endX,
+      curChord.endY
+    );
+    const inTargetBand = dLine <= PLAYER_RADIUS + TARGET_RADIUS + 8;
+    const stickyScale = inTargetBand ? diff.stickyMult : 1.0;
+
+    // 子弹时间扫速同步变慢（最低 0.52x），既方便瞄准又不至于原地冻住
+    const focusSweepScale = lerp(1.0, 0.52, state.focusBulletTime);
+    const effSweep = diff.sweepSpeed * stickyScale * focusSweepScale;
+
+    p.aimOffset += p.aimSweepDir * effSweep * safeDt;
     if (p.aimOffset >= AIM_MAX_SWEEP) {
       p.aimOffset = AIM_MAX_SWEEP;
       p.aimSweepDir = -1;
@@ -470,10 +629,15 @@ export function stepGame(state, dt) {
   }
 
   // 3. 推进所有影子 & 检测暴走斩杀 / 碰撞 / 擦弹
+  // 凝神子弹时间期间，场上影子时间流速最低放缓至 0.28x，彻底消除“瞄准被贴墙堵死”
+  const focusGhostScale = lerp(1.0, 0.28, state.focusBulletTime);
+  const effectiveGhostDt = safeDt * diff.ghostTimeScale * focusGhostScale;
+
   for (let i = state.ghosts.length - 1; i >= 0; i--) {
     const g = state.ghosts[i];
     g.age += safeDt;
-    const pos = sampleGhostPosition(g, g.age);
+    g.playTime = (g.playTime != null ? g.playTime : g.age - safeDt) + effectiveGhostDt;
+    const pos = sampleGhostPosition(g, g.playTime);
     g.x = pos.x;
     g.y = pos.y;
     g.state = pos.state;
@@ -566,9 +730,10 @@ export function stepGame(state, dt) {
     }
   }
 
-  // 4. 撞壁结算：解除暴走态 + 若本刀吃到了金核则封存为新影子
+  // 4. 撞壁结算：更新跨刀 DDA 系数 + 解除暴走态 + 若本刀吃到了金核则封存为新影子
   if (landedThisStep) {
     p.overdriveActive = false;
+    updateDdaAfterDash(state, rec.collectedThisRound, state.dda ? state.dda.lastAimDuration : 0);
     events.push({ type: 'wall', x: p.x, y: p.y });
     if (rec.collectedThisRound) {
       const ghost = commitGhost(state);
