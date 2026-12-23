@@ -172,6 +172,7 @@ export function createFxState() {
     wallFlashes: [],
     mangaSlams: [],
     slashTears: [], // 居合刀光撕裂弦
+    dimensionSlashes: [], // 全屏次元乱斩交叉剑网
     slicedGhosts: [], // 拦腰斩断飞散的影子半壳
     grazeArcs: [], // 擦弹高压锯齿电弧
     afterimages: [], // 白球冲刺幻影切片
@@ -271,7 +272,50 @@ export function spawnSlashTear(fx, ax, ay, bx, by, opts = {}) {
   });
 }
 
-// 重口味日漫黑白一闪反色冲击帧（2~4 帧瞬闪）
+// 全屏次元乱斩交叉剑网（维吉尔次元斩风格：错峰拉爆贯穿整个竞技场的金白剑痕）
+export function spawnDimensionSlashes(fx, originX, originY, targets = []) {
+  const reach = ARENA_RADIUS * 1.45;
+  // 1. 穿过每一只被清屏红影的精准斩线
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i];
+    const ang =
+      Math.hypot(t.x - originX, t.y - originY) > 12
+        ? Math.atan2(t.y - originY, t.x - originX) + (i % 2 === 0 ? 0.35 : -0.35)
+        : (Math.PI * i) / Math.max(1, targets.length);
+    fx.dimensionSlashes.push({
+      ax: t.x - Math.cos(ang) * reach,
+      ay: t.y - Math.sin(ang) * reach,
+      bx: t.x + Math.cos(ang) * reach,
+      by: t.y + Math.sin(ang) * reach,
+      delay: Math.min(0.12, i * 0.018),
+      age: 0,
+      dur: 0.44,
+      width: 24,
+      color: i % 2 === 0 ? '#ffd859' : '#ff3a72',
+    });
+  }
+  // 2. 追加 6 道交错撕裂全屏的炽金巨斩（即便场上只有 1 只红影也要帅炸全屏！）
+  const extraAngles = [-0.55, 0.42, -1.18, 1.05, 0.08, -0.88];
+  for (let i = 0; i < extraAngles.length; i++) {
+    const a = extraAngles[i];
+    const shift = ((i % 3) - 1) * 78;
+    const cx = originX * 0.35 + -Math.sin(a) * shift;
+    const cy = originY * 0.35 + Math.cos(a) * shift;
+    fx.dimensionSlashes.push({
+      ax: cx - Math.cos(a) * reach,
+      ay: cy - Math.sin(a) * reach,
+      bx: cx + Math.cos(a) * reach,
+      by: cy + Math.sin(a) * reach,
+      delay: 0.015 * i,
+      age: 0,
+      dur: 0.48,
+      width: i < 2 ? 30 : 20,
+      color: i % 2 === 0 ? '#ffe57a' : '#ff2d68',
+    });
+  }
+}
+
+// 重口味日漫黑白一闪反色冲击帧（支持单刀一闪 & 全屏多道次元交叉斩！）
 export function spawnImpactFrame(fx, opts = {}) {
   fx.impactFrame = {
     age: 0,
@@ -281,6 +325,7 @@ export function spawnImpactFrame(fx, opts = {}) {
     bx: opts.bx ?? 0,
     by: opts.by ?? 0,
     hasSlash: opts.ax != null && opts.bx != null,
+    multiSlash: Boolean(opts.multiSlash),
     fx: opts.fx ?? 0,
     fy: opts.fy ?? 0,
     accent: opts.accent || '#ff1f5a',
@@ -454,6 +499,16 @@ export function updateFx(fx, dt, isGameover, state = null, realDt = dt) {
     const st = fx.slashTears[i];
     st.age += dt;
     if (st.age >= st.dur) fx.slashTears.splice(i, 1);
+  }
+
+  for (let i = fx.dimensionSlashes.length - 1; i >= 0; i--) {
+    const ds = fx.dimensionSlashes[i];
+    if (ds.delay > 0) {
+      ds.delay -= realDt;
+      continue;
+    }
+    ds.age += realDt;
+    if (ds.age >= ds.dur) fx.dimensionSlashes.splice(i, 1);
   }
 
   for (let i = fx.slicedGhosts.length - 1; i >= 0; i--) {
@@ -752,6 +807,24 @@ function renderImpactFrameOverlay(ctx, imp, cx, cy, arenaScale, arenaR) {
     ctx.stroke();
   }
 
+  // 全屏清场次元斩模式：黑白反色帧内追加 5 道撕裂全场的巨幅交叉白斩线！
+  if (imp.multiSlash) {
+    const angles = [-0.62, 0.48, -1.25, 1.12, 0.05];
+    const ext = ARENA_RADIUS * 1.9;
+    for (let i = 0; i < angles.length; i++) {
+      const a = angles[i];
+      const off = (i - 2) * 58;
+      const mx = imp.fx * 0.4 + -Math.sin(a) * off;
+      const my = imp.fy * 0.4 + Math.cos(a) * off;
+      ctx.strokeStyle = i % 2 === 0 ? ink : imp.accent;
+      ctx.lineWidth = i % 2 === 0 ? 18 : 10;
+      ctx.beginPath();
+      ctx.moveTo(mx - Math.cos(a) * ext, my - Math.sin(a) * ext);
+      ctx.lineTo(mx + Math.cos(a) * ext, my + Math.sin(a) * ext);
+      ctx.stroke();
+    }
+  }
+
   // 击中焦点十字星芒爆发（一抹鲜红或炽金，黑白中唯一跳色）
   ctx.save();
   ctx.translate(imp.fx, imp.fy);
@@ -979,6 +1052,34 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.beginPath();
     ctx.moveTo(st.ax, st.ay);
     ctx.lineTo(st.bx, st.by);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3.6 全屏次元乱斩交叉剑网（冲破圆盘边界的金白巨斩！）
+  for (const ds of fx.dimensionSlashes) {
+    if (ds.delay > 0) continue;
+    const k = ds.age / ds.dur;
+    const fade = Math.max(0, 1 - k);
+    const w = ds.width * (k < 0.16 ? 1.55 : 1 - k * 0.88);
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.lineCap = 'round';
+    ctx.shadowColor = ds.color;
+    ctx.shadowBlur = 28;
+    ctx.strokeStyle = ds.color;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(ds.ax, ds.ay);
+    ctx.lineTo(ds.bx, ds.by);
+    ctx.stroke();
+
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = Math.max(2, w * 0.52);
+    ctx.beginPath();
+    ctx.moveTo(ds.ax, ds.ay);
+    ctx.lineTo(ds.bx, ds.by);
     ctx.stroke();
     ctx.restore();
   }
@@ -1538,7 +1639,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   const maxBannerW = Math.max(260, layout.w - 36);
   if (!isDead) {
     const rounds = state.collectedCount;
-    const taunt = isOverdrive ? '无敌已满！直接往红影砍！' : getRoundTaunt(rounds);
+    const taunt = isOverdrive ? '无敌已满！斩中红影即清全屏！' : getRoundTaunt(rounds);
     if (fx.lastTauntText !== taunt) {
       fx.lastTauntText = taunt;
       fx.tauntPopAge = 0;
@@ -1595,7 +1696,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     const gemGap = 28;
     const filledCount = isOverdrive ? gemCount : state.overdriveCharge;
     const labelText = isOverdrive
-      ? '无敌清屏就绪 · 撞红影即斩'
+      ? '无敌清屏就绪 · 斩中一颗即清全屏'
       : `无敌剑气 ${filledCount}/${gemCount}（吃核+1 穿心/擦弹+2）`;
 
     ctx.save();

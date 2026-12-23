@@ -268,6 +268,7 @@ export function createGameState({
       dashUy: 1,
       dashGrazes: 0,
       dashSlays: 0,
+      dashFullCleared: false,
       overdriveActive: false,
       grazedIds: new Set(),
       trail: [],
@@ -345,6 +346,7 @@ export function triggerTap(state) {
     p.dashUy = chord.uy;
     p.dashGrazes = 0;
     p.dashSlays = 0;
+    p.dashFullCleared = false;
     p.grazedIds.clear();
 
     if (state.overdriveReady) {
@@ -660,24 +662,53 @@ export function stepGame(state, dt) {
 
     const dGhost = distPointToSegment(g.x, g.y, prevX, prevY, p.x, p.y);
 
-    // 暴走斩影状态：无敌，撞到的影子直接斩碎清场
+    // 暴走斩影状态：无敌！只要斩中任意一颗红影，立刻触发“次元乱斩 · 全屏清场”！
     if (wasOverdriveDash) {
       if (dGhost <= SLAY_DIST) {
-        state.ghosts.splice(i, 1);
-        const hist = state.chordsHistory.find((c) => c.id === g.id);
-        if (hist) hist.slain = true;
-        state.slayCount += 1;
-        p.dashSlays += 1;
-        const bonus = 400 * p.dashSlays;
-        state.score += bonus;
+        const originX = g.x;
+        const originY = g.y;
+        const primaryId = g.id;
+        // 按离首杀点距离排序，清空全场所有红影
+        const ordered = state.ghosts
+          .slice()
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - originX, a.y - originY) -
+              Math.hypot(b.x - originX, b.y - originY)
+          );
+        const targets = [];
+        let totalBonus = 0;
+        for (const victim of ordered) {
+          const hist = state.chordsHistory.find((c) => c.id === victim.id);
+          if (hist) hist.slain = true;
+          state.slayCount += 1;
+          p.dashSlays += 1;
+          const bonus = 400 * p.dashSlays;
+          state.score += bonus;
+          totalBonus += bonus;
+          targets.push({ id: victim.id, x: victim.x, y: victim.y, bonus });
+        }
+        state.ghosts.length = 0;
+        // 触发全屏清场的大招回合免生新影，给玩家干干净净的真空喘息爽感！
+        p.dashFullCleared = true;
+        rec.collectedThisRound = false;
         events.push({
           type: 'slay',
-          ghostId: g.id,
-          x: g.x,
-          y: g.y,
-          bonus,
-          streak: p.dashSlays,
+          ghostId: primaryId,
+          x: originX,
+          y: originY,
+          bonus: totalBonus,
+          streak: targets.length,
+          fullClear: true,
         });
+        events.push({
+          type: 'overdrive_full_clear',
+          x: originX,
+          y: originY,
+          targets,
+          totalBonus,
+        });
+        break;
       }
       continue;
     }
@@ -736,41 +767,64 @@ export function stepGame(state, dt) {
     }
   }
 
-  // 4. 撞壁结算：若本刀为暴走无敌斩，落地引爆大半屏炽金冲击波震碎周围红影！
+  // 4. 撞壁结算：若本刀为暴走无敌斩且落点金环内命中任意红影，同样链式引爆全屏清场！
   if (landedThisStep) {
     if (wasOverdriveDash) {
-      const blasted = [];
-      for (let i = state.ghosts.length - 1; i >= 0; i--) {
-        const g = state.ghosts[i];
-        if (Math.hypot(g.x - p.x, g.y - p.y) <= OVERDRIVE_SHOCKWAVE_RADIUS) {
-          state.ghosts.splice(i, 1);
-          const hist = state.chordsHistory.find((c) => c.id === g.id);
+      const hitInRing = state.ghosts.some(
+        (g) => Math.hypot(g.x - p.x, g.y - p.y) <= OVERDRIVE_SHOCKWAVE_RADIUS
+      );
+      if (hitInRing) {
+        const ordered = state.ghosts
+          .slice()
+          .sort(
+            (a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y)
+          );
+        const targets = [];
+        let totalBonus = 0;
+        for (const victim of ordered) {
+          const hist = state.chordsHistory.find((c) => c.id === victim.id);
           if (hist) hist.slain = true;
           state.slayCount += 1;
           p.dashSlays += 1;
-          const bonus = 300 * p.dashSlays;
+          const bonus = 350 * p.dashSlays;
           state.score += bonus;
-          blasted.push({ id: g.id, x: g.x, y: g.y, bonus });
+          totalBonus += bonus;
+          targets.push({ id: victim.id, x: victim.x, y: victim.y, bonus });
         }
+        state.ghosts.length = 0;
+        p.dashFullCleared = true;
+        rec.collectedThisRound = false;
+        events.push({
+          type: 'overdrive_full_clear',
+          x: p.x,
+          y: p.y,
+          targets,
+          totalBonus,
+        });
+      } else {
+        events.push({
+          type: 'overdrive_shockwave',
+          x: p.x,
+          y: p.y,
+          radius: OVERDRIVE_SHOCKWAVE_RADIUS,
+          blasted: [],
+          totalSlaysThisDash: p.dashSlays,
+        });
       }
-      events.push({
-        type: 'overdrive_shockwave',
-        x: p.x,
-        y: p.y,
-        radius: OVERDRIVE_SHOCKWAVE_RADIUS,
-        blasted,
-        totalSlaysThisDash: p.dashSlays,
-      });
     }
 
     p.overdriveActive = false;
-    updateDdaAfterDash(state, rec.collectedThisRound, state.dda ? state.dda.lastAimDuration : 0);
+    updateDdaAfterDash(state, rec.collectedThisRound || p.dashFullCleared, state.dda ? state.dda.lastAimDuration : 0);
     events.push({ type: 'wall', x: p.x, y: p.y });
-    if (rec.collectedThisRound) {
+    if (rec.collectedThisRound && !p.dashFullCleared) {
       const ghost = commitGhost(state);
       if (ghost) {
         events.push({ type: 'ghost_spawn', ghostId: ghost.id, x: ghost.x, y: ghost.y });
       }
+    } else if (p.dashFullCleared) {
+      rec.collectedThisRound = false;
+      rec.points = [{ t: 0, x: p.x, y: p.y, state: 'orbit' }];
+      rec.clock = 0;
     }
   }
 

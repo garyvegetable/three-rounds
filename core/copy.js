@@ -38,12 +38,19 @@ export function getGrazeFloater(streak, totalGrazes) {
 }
 
 export function getOverdriveReadyText() {
-  return '无敌就绪！砍红影！';
+  return '无敌就绪！斩一清全屏！';
 }
 
 export function getSlayFloater(streak, bonus) {
   if (streak >= 2) return `连斩 ×${streak}!`;
   return `斩碎！+${bonus}`;
+}
+
+export function getFullClearFloater(count) {
+  if (count >= 6) return `万影斩灭 ×${count}!!`;
+  if (count >= 3) return `全屏斩尽 ×${count}!!`;
+  if (count === 2) return '全屏双斩清场!!';
+  return '一闪清场!!';
 }
 
 export function getShockwaveFloater(count) {

@@ -7,6 +7,7 @@ import {
   spawnFloater,
   spawnWallFlash,
   spawnSlashTear,
+  spawnDimensionSlashes,
   spawnImpactFrame,
   spawnSlicedGhost,
   spawnGrazeArc,
@@ -28,6 +29,7 @@ import {
   getGrazeFloater,
   getOverdriveReadyText,
   getSlayFloater,
+  getFullClearFloater,
   getShockwaveFloater,
 } from './copy.js';
 
@@ -146,7 +148,8 @@ export function consumeGameEvents(shared, events, layout) {
       playSfx('overdrive_ready', 0.92);
       vibrate('medium');
     } else if (ev.type === 'slay') {
-      // 斩影暴走反杀：3 帧黑白反色一闪 + 影子拦腰斩成两半飞散 + 爆裂刀花 + 强 Zoom Punch
+      // 若本次斩影已链式触发全屏清场，则交由紧随其后的 overdrive_full_clear 统一拉满核弹级演出
+      if (ev.fullClear) continue;
       spawnImpactFrame(fx, {
         dur: 0.068,
         ax: p.dashStartX,
@@ -181,6 +184,67 @@ export function consumeGameEvents(shared, events, layout) {
       fx.screenFlash = 0.92;
       fx.flashColor = '#ffd95a';
       playSfx('slay', 0.95);
+      vibrate('heavy');
+      cloud.recordRun({
+        rounds: state.collectedCount,
+        score: state.score,
+        slays: state.slayCount,
+        mode: state.mode,
+        dateKey: state.dateKey,
+        finished: false,
+      });
+    } else if (ev.type === 'overdrive_full_clear') {
+      // 核弹级演出：斩中一颗即清空全屏红影（多道黑白反色次元斩 + 贯穿全屏交叉金红剑网 + 560px 全屏冲击金波 + 万影断尸）
+      const targets = ev.targets || [];
+      spawnImpactFrame(fx, {
+        dur: 0.085,
+        ax: p.dashStartX,
+        ay: p.dashStartY,
+        bx: p.dashEndX,
+        by: p.dashEndY,
+        fx: ev.x,
+        fy: ev.y,
+        accent: '#ffd23f',
+        multiSlash: true,
+      });
+      spawnDimensionSlashes(fx, ev.x, ev.y, targets);
+
+      // 冲破圆盘边界的三重全屏炽金冲击波！
+      spawnRing(fx, ev.x, ev.y, '#ffffff', 560, 0.52, 12);
+      spawnRing(fx, ev.x, ev.y, '#ffd23f', 480, 0.44, 8);
+      spawnRing(fx, ev.x, ev.y, '#ff2d68', 360, 0.36, 5);
+
+      // 全场每一只红影同时被拦腰斩断飞散 + 喷涌金红尖锐刀花
+      for (let i = 0; i < targets.length; i++) {
+        const t = targets[i];
+        const cutA = Math.hypot(t.x - ev.x, t.y - ev.y) > 8 ? Math.atan2(t.y - ev.y, t.x - ev.x) : dashAngle;
+        spawnSlicedGhost(fx, t.x, t.y, cutA, '#ff235d');
+        spawnParticles(fx, t.x, t.y, '#ffd95a', 18, 440, 6.8);
+        spawnParticles(fx, t.x, t.y, '#ff2d66', 14, 360, 6.0);
+        spawnRing(fx, t.x, t.y, '#fff5b0', 110, 0.36, 5);
+      }
+
+      spawnMangaSlam(fx, {
+        text: getFullClearFloater(targets.length),
+        x: cx,
+        y: slamY,
+        size: 96,
+        color: '#fff9d6',
+        accent: '#ff1f5a',
+        angle: -0.075,
+        dur: 0.92,
+      });
+
+      triggerZoomPunch(fx, 0.13);
+      triggerChromatic(fx, 1.0);
+      addDirectionalKick(fx, p.dashUx || 1, p.dashUy || 0, 30);
+      triggerSpeedlines(fx, 1.5, '#ffd95a');
+      fx.shake = 24;
+      fx.hitstop = Math.max(fx.hitstop, 0.125);
+      fx.screenFlash = 1.0;
+      fx.flashColor = '#ffe47a';
+      playSfx('slay', 1.0);
+      playSfx('overdrive_ready', 0.72);
       vibrate('heavy');
       cloud.recordRun({
         rounds: state.collectedCount,
