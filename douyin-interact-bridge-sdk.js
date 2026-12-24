@@ -65,6 +65,7 @@
   }
 
   var dy = {
+    __isLocalFallback: true,
     createCanvas: function () {
       return document.createElement('canvas');
     },

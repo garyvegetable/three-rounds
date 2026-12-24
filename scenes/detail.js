@@ -156,13 +156,18 @@ export function createDetailScene(shared) {
       }
       updateFx(fx, simDt, state.phase === 'gameover', state, dt);
     },
-    render(ctx) {
+    render(target, metrics) {
       if (!layout) return;
-      renderGame(ctx, shared.state, shared.fx, layout, {
+      const opts = {
         bestRounds: shared.cloud.data.bestRounds,
         archive: shared.cloud.data,
         bulletTime: bulletTimeActive,
-      });
+      };
+      if (target && target.type === 'webgl2-sdf') {
+        target.render(shared.state, shared.fx, layout, metrics, opts);
+      } else {
+        renderGame(target, shared.state, shared.fx, layout, opts);
+      }
     },
     tapArenaForTest(ax, ay) {
       if (!layout) return;

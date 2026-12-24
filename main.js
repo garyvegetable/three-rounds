@@ -1,15 +1,21 @@
-// 《三回合》抖音小站主入口（唯一生命周期 + 安全区 + deferFeedReady + 云档 + Feed/详情无缝切换）
+// 《三回合》抖音小站主入口（唯一生命周期 + WebGL2 SDF 优先渲染管线 + 安全区 + deferFeedReady + 云档）
 
 import { pointerToCanvasUV } from './pointer-coordinates.js';
 import { createCloudStore } from './cloud-progress.js';
 import { createGameState } from './core/engine.js';
 import { DESIGN_W, DESIGN_H, createFxState, computeSafeDesignBox } from './core/renderer.js';
-import { setAudioPaused } from './core/audio.js';
+import { createGlRenderer } from './core/gl-renderer.js';
+import { setAudioPaused, getAudioStats } from './core/audio.js';
 import { createFeedScene } from './scenes/feed.js';
 
 const ready = typeof dy !== 'undefined' && dy.deferFeedReady ? dy.deferFeedReady() : () => {};
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+
+// 严格先取 WebGL2（绝不先调 getContext('2d') 锁死主画布），极端老旧环境自动降级 Canvas 2D
+const glRenderer = createGlRenderer(canvas);
+const fallbackCtx = glRenderer ? null : canvas.getContext('2d', { alpha: false });
+
+const MAX_CANVAS_PIXELS = 2_400_000; // 移动端 390x844@2x (1.32MP) 满画质，桌面 4K 防爆到 8.3MP
 
 const cloud = createCloudStore();
 const shared = {
@@ -36,20 +42,37 @@ let readyFired = false;
 let rafId = null;
 let lastFrameTime = performance.now();
 
+const frameMetrics = { width: 780, height: 1688, scale: 1, ox: 0, oy: 0 };
+
 void cloud.load();
 
 function applyCanvasMetrics() {
   viewportW = Math.max(1, window.innerWidth || 390);
   viewportH = Math.max(1, window.innerHeight || 844);
   dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
-  const pixelW = Math.round(viewportW * dpr);
-  const pixelH = Math.round(viewportH * dpr);
+
+  let pixelW = Math.round(viewportW * dpr);
+  let pixelH = Math.round(viewportH * dpr);
+  const totalPixels = pixelW * pixelH;
+  if (totalPixels > MAX_CANVAS_PIXELS) {
+    const shrink = Math.sqrt(MAX_CANVAS_PIXELS / totalPixels);
+    pixelW = Math.max(1, Math.round(pixelW * shrink));
+    pixelH = Math.max(1, Math.round(pixelH * shrink));
+    dpr = pixelW / viewportW;
+  }
+
   if (canvas.width !== pixelW) canvas.width = pixelW;
   if (canvas.height !== pixelH) canvas.height = pixelH;
 
   scale = Math.min(canvas.width / DESIGN_W, canvas.height / DESIGN_H);
   ox = (canvas.width - DESIGN_W * scale) * 0.5;
   oy = (canvas.height - DESIGN_H * scale) * 0.5;
+
+  frameMetrics.width = canvas.width;
+  frameMetrics.height = canvas.height;
+  frameMetrics.scale = scale;
+  frameMetrics.ox = ox;
+  frameMetrics.oy = oy;
 }
 
 function relayoutActive() {
@@ -71,17 +94,19 @@ function relayoutActive() {
 
 function drawCurrentFrame() {
   if (!activeScene) return;
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#05060c';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  ctx.setTransform(scale, 0, 0, scale, ox, oy);
-  activeScene.render(ctx);
+  if (glRenderer) {
+    activeScene.render(glRenderer, frameMetrics);
+  } else if (fallbackCtx) {
+    fallbackCtx.setTransform(1, 0, 0, 1, 0, 0);
+    fallbackCtx.fillStyle = '#05060c';
+    fallbackCtx.fillRect(0, 0, canvas.width, canvas.height);
+    fallbackCtx.setTransform(scale, 0, 0, scale, ox, oy);
+    activeScene.render(fallbackCtx, frameMetrics);
+  }
 
   if (!readyFired && activeScene.playable()) {
     readyFired = true;
     ready();
-    // 首屏就绪后静默预热详情页场景模块，切入详情 0 延迟
     if (!detailScene && !detailLoading) {
       detailLoading = import('./scenes/detail.js')
         .then(({ createDetailScene }) => {
@@ -223,10 +248,12 @@ if (typeof dy !== 'undefined' && typeof dy.onLifecycleChange === 'function') {
   syncTargetScene();
 }
 
-// 调试/自检只读句柄
+// 只读自检与性能遥测句柄
 window.__pastSelf = {
   getState: () => shared.state,
   getScene: () => (activeScene ? activeScene.name : null),
   getBest: () => shared.cloud.data.bestRounds,
+  getRendererStats: () => (glRenderer ? glRenderer.getStats() : { backend: 'canvas2d-fallback' }),
+  getAudioStats,
   tapArena: (ax, ay) => activeScene && activeScene.tapArenaForTest && activeScene.tapArenaForTest(ax, ay),
 };
