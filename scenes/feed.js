@@ -1,10 +1,9 @@
-// Feed 独立场景：严格独立单击（pointerup 位移 <= 24px），绝无拖动/长按/业务弹窗
+// Feed 独立场景：严格独立单击（单拍即斩，0 延迟拔刀，无长按/拖动/业务弹窗）
 
 import { createGameState, triggerTap, stepGame } from '../core/engine.js';
 import {
   buildArenaLayout,
   createFxState,
-  spawnRing,
   spawnTapRipple,
   updateFx,
   renderGame,
@@ -17,7 +16,7 @@ export function createFeedScene(shared) {
   let down = null;
 
   function restart() {
-    shared.state = createGameState({ mode: 'endless' });
+    shared.state = createGameState({ mode: 'endless', openingHook: false });
     shared.fx = createFxState();
   }
 
@@ -26,7 +25,7 @@ export function createFeedScene(shared) {
     const { state, fx } = shared;
 
     if (state.phase === 'gameover') {
-      if (fx.deathAge >= 0.4) {
+      if (fx.deathAge >= 0.35) {
         restart();
         playSfx('wall', 0.65);
       }
@@ -34,11 +33,7 @@ export function createFeedScene(shared) {
     }
 
     const action = triggerTap(state);
-    if (action === 'aim') {
-      spawnRing(fx, state.player.x, state.player.y, '#74f0ff', 54, 0.24, 3);
-      playSfx('lock', 0.75);
-      vibrate('light');
-    } else if (action === 'dash') {
+    if (action === 'dash') {
       if (layout) {
         const ax = (designPt.x - layout.arenaCx) / layout.arenaScale;
         const ay = (designPt.y - layout.arenaCy) / layout.arenaScale;
@@ -85,11 +80,12 @@ export function createFeedScene(shared) {
         updateFx(fx, dt * 0.25, state.phase === 'gameover', state, dt);
         return;
       }
+      const simDt = fx.nearMissSlowmo > 0 ? dt * 0.32 : dt;
       if (state.phase === 'playing') {
-        const events = stepGame(state, dt);
+        const events = stepGame(state, simDt);
         consumeGameEvents(shared, events, layout);
       }
-      updateFx(fx, dt, state.phase === 'gameover', state);
+      updateFx(fx, simDt, state.phase === 'gameover', state, dt);
     },
     render(ctx) {
       if (!layout) return;

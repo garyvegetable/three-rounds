@@ -1,26 +1,26 @@
-// 《三回合》纯规则与几何物理引擎（拔刀两拍 + 斩影暴走反杀 + 每日同序种子，零 DOM 依赖）
+// 《三回合》纯规则与几何物理引擎（单拍即斩 + 倒叙开场必杀 + 3珠全屏次元斩 + 凝神子弹时间 + 每日同序，零 DOM 依赖）
 
 export const ARENA_RADIUS = 264;
 export const PLAYER_RADIUS = 13;
-export const GHOST_RADIUS = 11;
-export const TARGET_RADIUS = 18;
+export const GHOST_RADIUS = 12;
+export const TARGET_RADIUS = 19;
 export const TRACK_RADIUS = ARENA_RADIUS - PLAYER_RADIUS;
 
-export const ORBIT_ANGULAR_SPEED = 1.85; // rad/s，标准基准贴壁滑行速度
-export const AIM_MAX_SWEEP = 1.15; // rad（约 ±65.9°），覆盖全场 97% 有效区域
-export const AIM_SWEEP_SPEED = 2.45; // rad/s，标准基准拔刀扫线速度
-export const DASH_SPEED = 1040; // px/s，凌厉斩出速度
+export const ORBIT_ANGULAR_SPEED = 1.65; // rad/s，基准贴壁滑行速度
+export const AIM_MAX_SWEEP = 0.92; // rad（约 ±52.7°），单拍实时预瞄扫摆幅度
+export const AIM_SWEEP_SPEED = 1.75; // rad/s，基准预瞄线扫摆速度
+export const DASH_SPEED = 1120; // px/s，极致凌厉居合斩速
 
-export const GHOST_WARMUP_SEC = 0.85; // 残影出生预警期，绝不贴脸秒杀
-export const GHOST_ARM_SAFE_DIST = 48; // 解除预警时的最小安全间距
-export const MAX_PRE_DASH_RECORD_SEC = 1.45; // 发呆截断上限，保持残影周期紧凑凶猛
+export const GHOST_WARMUP_SEC = 1.05; // 残影出生预警期，绝不贴脸秒杀
+export const GHOST_ARM_SAFE_DIST = 54; // 解除预警时的最小安全间距
+export const MAX_PRE_DASH_RECORD_SEC = 1.45; // 发呆截断上限，保持红鬼轨迹紧凑
 
-export const HIT_DIST = PLAYER_RADIUS + GHOST_RADIUS - 4; // 4px 宽容度，绝不冤死
-export const GRAZE_DIST = HIT_DIST + 38; // 极限擦弹判定环
-export const SLAY_DIST = PLAYER_RADIUS + GHOST_RADIUS + 14; // 暴走斩影宽容斩杀半径
-export const OVERDRIVE_SHOCKWAVE_RADIUS = 220; // 暴走落地引爆的大半屏炽金清场冲击波半径
-export const BULLSEYE_DIST = 11; // 激光穿心暴击距离阈值
-export const OVERDRIVE_MAX_CHARGE = 4; // 普通吃核+1、穿心/擦弹+2，满4格触发无敌斩影+金环清场
+export const HIT_DIST = PLAYER_RADIUS + GHOST_RADIUS - 5; // 5px 宽容度，绝不冤死
+export const GRAZE_DIST = HIT_DIST + 42; // 极限擦弹判定环（触发「危!!」近失慢动作）
+export const SLAY_DIST = PLAYER_RADIUS + GHOST_RADIUS + 16; // 无敌斩影宽容触发半径
+export const OVERDRIVE_SHOCKWAVE_RADIUS = 220; // 无敌落点保底链式清屏半径
+export const BULLSEYE_DIST = 12; // 穿心暴击距离阈值
+export const OVERDRIVE_MAX_CHARGE = 3; // 极简铁律：3 颗金珠亮满即燃金无敌，斩中任意红鬼清全屏！
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -31,11 +31,11 @@ function lerp(a, b, t) {
 }
 
 /**
- * 阶梯难度曲线 + 隐形动态降难（DDA）参数表：
- * - 回合 0~2（破冰期）：低扫速 + 慢影子 + 宽松触发，第 1 刀稳中
- * - 回合 3~7（爬坡期）：平滑提速至标准强度
- * - 回合 8+（修罗场）：逐步冲刺到高手极限
- * - assist (0~1)：当玩家近期瞄准耗时过长或连续空刀时，隐形下调扫速与影子速，并提前拉起凝神子弹时间
+ * 阶梯难度坡道 + 隐形动态降难（DDA）：
+ * - 开局第 0 刀（倒叙必杀）极慢极稳，0.2s 内必爽全屏清场
+ * - 0~2 回合（破印期）：温和滑速 + 柔和红鬼速度，确保人人都能逼近第 3 回合
+ * - 3~7 回合（修罗爬坡）：逐步加压
+ * - 8+ 回合（斩神修罗场）：保留极限高速爽感
  */
 export function getDifficultyProfile(state) {
   const rounds = state ? state.collectedCount || 0 : 0;
@@ -47,30 +47,27 @@ export function getDifficultyProfile(state) {
 
   if (rounds <= 2) {
     const t = rounds / 2;
-    baseOrbit = lerp(1.32, 1.52, t);
-    baseSweep = lerp(1.42, 1.72, t);
-    baseGhostScale = lerp(0.66, 0.78, t);
+    baseOrbit = lerp(1.15, 1.42, t);
+    baseSweep = lerp(1.18, 1.52, t);
+    baseGhostScale = lerp(0.64, 0.78, t);
   } else if (rounds <= 7) {
     const t = (rounds - 2) / 5;
-    baseOrbit = lerp(1.52, 1.85, t);
-    baseSweep = lerp(1.72, 2.38, t);
+    baseOrbit = lerp(1.42, 1.78, t);
+    baseSweep = lerp(1.52, 2.08, t);
     baseGhostScale = lerp(0.78, 1.0, t);
   } else {
     const t = Math.min(1, (rounds - 7) / 8);
-    baseOrbit = lerp(1.85, 2.12, t);
-    baseSweep = lerp(2.38, 2.82, t);
+    baseOrbit = lerp(1.78, 2.05, t);
+    baseSweep = lerp(2.08, 2.55, t);
     baseGhostScale = lerp(1.0, 1.16, t);
   }
 
-  // DDA 托底：最多温柔下调 25% 扫速与影子速，且绝不削弱高手连斩上限
-  const ddaMult = 1 - assist * 0.25;
-  const orbitSpeed = baseOrbit * (1 - assist * 0.14);
-  const sweepSpeed = Math.max(1.12, baseSweep * ddaMult);
-  const ghostTimeScale = Math.max(0.55, baseGhostScale * ddaMult);
-  // 凝神子弹时间自动触发门槛：正常 0.95s，玩家瞄准吃力时提前到 0.60s
-  const focusTriggerSec = lerp(0.95, 0.6, assist);
-  // 扫过金核时的隐形准星磁吸倍率（越吃力吸附越稳）
-  const stickyMult = lerp(0.6, 0.46, assist);
+  const ddaMult = 1 - assist * 0.26;
+  const orbitSpeed = baseOrbit * (1 - assist * 0.16);
+  const sweepSpeed = Math.max(0.95, baseSweep * ddaMult);
+  const ghostTimeScale = Math.max(0.52, baseGhostScale * ddaMult);
+  const focusTriggerSec = lerp(2.35, 1.45, assist);
+  const stickyMult = lerp(0.45, 0.34, assist); // 预瞄扫进金玉/猎物时强力磁吸减速
 
   return {
     rounds,
@@ -83,18 +80,18 @@ export function getDifficultyProfile(state) {
   };
 }
 
-function updateDdaAfterDash(state, collected, aimDuration) {
+function updateDdaAfterDash(state, success, waitDuration) {
   const dda = state.dda;
   if (!dda) return;
 
-  if (Number.isFinite(aimDuration) && aimDuration > 0) {
-    dda.recentAimTimes.push(Math.min(4.5, aimDuration));
+  if (Number.isFinite(waitDuration) && waitDuration > 0) {
+    dda.recentAimTimes.push(Math.min(5.0, waitDuration));
     if (dda.recentAimTimes.length > 4) dda.recentAimTimes.shift();
   }
 
-  if (collected) {
+  if (success) {
     dda.missStreak = 0;
-    if (aimDuration > 0 && aimDuration <= 0.95) {
+    if (waitDuration > 0 && waitDuration <= 1.25) {
       dda.fastHitStreak += 1;
     } else {
       dda.fastHitStreak = 0;
@@ -104,13 +101,12 @@ function updateDdaAfterDash(state, collected, aimDuration) {
     dda.fastHitStreak = 0;
   }
 
-  const avgAim =
+  const avgWait =
     dda.recentAimTimes.length > 0
       ? dda.recentAimTimes.reduce((s, v) => s + v, 0) / dda.recentAimTimes.length
       : 0;
 
-  // 慢瞄（>1.35s）或连续空刀推高托底系数；连续快速一刀命中则迅速恢复全速
-  const slowScore = clamp((avgAim - 1.35) / 1.35, 0, 1);
+  const slowScore = clamp((avgWait - 1.9) / 1.8, 0, 1);
   const missScore = clamp(dda.missStreak * 0.35, 0, 0.85);
   let targetAssist = clamp(Math.max(slowScore, missScore), 0, 1);
 
@@ -167,7 +163,7 @@ export function getAimChord(player, trackR = TRACK_RADIUS) {
   const dirAngle = inwardAngle + player.aimOffset;
   const ux = Math.cos(dirAngle);
   const uy = Math.sin(dirAngle);
-  const length = Math.max(trackR * 0.4, 2 * trackR * Math.cos(player.aimOffset));
+  const length = Math.max(trackR * 0.45, 2 * trackR * Math.cos(player.aimOffset));
   const endX = player.x + ux * length;
   const endY = player.y + uy * length;
   const endAngle = Math.atan2(endY, endX);
@@ -181,10 +177,9 @@ function spawnNextTarget(state) {
   const prevX = state.target ? state.target.x : 0;
   const prevY = state.target ? state.target.y : 0;
 
-  // 前 2 回合优先刷在中圈好打安全区，避免新手遇贴墙极端角度
   const rounds = state.collectedCount || 0;
-  const minFrac = rounds < 2 ? 0.16 : 0.14;
-  const maxFrac = rounds < 2 ? 0.42 : rounds < 5 ? 0.56 : 0.68;
+  const minFrac = rounds < 3 ? 0.14 : 0.12;
+  const maxFrac = rounds < 3 ? 0.42 : rounds < 6 ? 0.56 : 0.66;
 
   let best = { x: 0, y: 0 };
   for (let attempt = 0; attempt < 24; attempt++) {
@@ -194,7 +189,7 @@ function spawnNextTarget(state) {
     const y = Math.sin(a) * r;
     const dPlayer = Math.hypot(x - px, y - py);
     const dPrev = Math.hypot(x - prevX, y - prevY);
-    if (dPlayer >= ARENA_RADIUS * 0.62 && dPrev >= ARENA_RADIUS * 0.34) {
+    if (dPlayer >= ARENA_RADIUS * 0.6 && dPrev >= ARENA_RADIUS * 0.34) {
       best = { x, y };
       break;
     }
@@ -208,10 +203,86 @@ function spawnNextTarget(state) {
   };
 }
 
+// 倒叙高潮开场：第 0 秒即有 5 只慢旋开刃红鬼围住中心，方便玩家点第 1 下直接爽爆全屏次元斩！
+function createOpeningHookGhosts() {
+  const ghosts = [];
+  const count = 5;
+  const ringR = 112;
+  for (let i = 0; i < count; i++) {
+    const baseA = (Math.PI * 2 * i) / count - Math.PI * 0.5;
+    const pts = [];
+    const segs = 16;
+    const dur = 3.2;
+    for (let j = 0; j <= segs; j++) {
+      const t = (dur * j) / segs;
+      const a = baseA + (Math.PI * 0.75 * j) / segs;
+      const r = i === 0 ? 18 : ringR; // 第 0 只紧贴圆心，确保玩家随手点一下就 100% 引爆全屏次元斩！
+      pts.push({
+        t,
+        x: Math.cos(a) * r,
+        y: Math.sin(a) * r,
+        state: 'orbit',
+      });
+    }
+    ghosts.push({
+      id: 1000 + i,
+      bornAt: -5,
+      age: 3.0,
+      playTime: 0,
+      armed: true,
+      isOpeningDecoy: true,
+      duration: dur,
+      points: pts,
+      chord: null,
+      x: pts[0].x,
+      y: pts[0].y,
+      state: 'orbit',
+      dashing: false,
+      trail: [],
+    });
+  }
+  return ghosts;
+}
+
+// 首刀全屏清场剥夺后，在远离玩家的反方向安全位缓缓凝形出第 1 只真正红鬼，立刻制造危机感
+function spawnPostHookFirstGhost(state) {
+  const p = state.player;
+  const oppAngle = p.angle + Math.PI;
+  const ax = Math.cos(oppAngle) * (TRACK_RADIUS * 0.72);
+  const ay = Math.sin(oppAngle) * (TRACK_RADIUS * 0.72);
+  const bx = Math.cos(oppAngle + Math.PI * 0.65) * (TRACK_RADIUS * 0.72);
+  const by = Math.sin(oppAngle + Math.PI * 0.65) * (TRACK_RADIUS * 0.72);
+  const id = state.nextGhostId++;
+  const ghost = {
+    id,
+    bornAt: state.elapsed,
+    age: 0,
+    playTime: 0,
+    armed: false,
+    duration: 1.65,
+    points: [
+      { t: 0, x: ax, y: ay, state: 'orbit' },
+      { t: 0.45, x: ax, y: ay, state: 'aim' },
+      { t: 1.15, x: bx, y: by, state: 'dash' },
+      { t: 1.65, x: bx, y: by, state: 'orbit' },
+    ],
+    chord: { ax, ay, bx, by },
+    x: ax,
+    y: ay,
+    state: 'orbit',
+    dashing: false,
+    trail: [],
+  };
+  state.ghosts.push(ghost);
+  state.chordsHistory.push({ id, slain: false, ax, ay, bx, by });
+  return ghost;
+}
+
 export function createGameState({
   mode = 'endless', // 'endless' | 'daily'
   dateKey = getTodayKey(),
   seed,
+  openingHook = true, // 抖音 0.5s 倒叙高潮开场：开局满珠 + 5只围场红鬼，首点即全屏次元斩！
 } = {}) {
   const resolvedSeed =
     seed != null
@@ -230,16 +301,18 @@ export function createGameState({
     seed: resolvedSeed,
     _rng: rng,
     phase: 'playing', // 'playing' | 'gameover'
+    isOpeningHook: Boolean(openingHook),
+    justStrippedPower: false, // 首刀全屏爽完刚剥夺剑气，用来给强烈视觉反差提示
     elapsed: 0,
     score: 0,
     collectedCount: 0,
     grazeCount: 0,
     bullseyeCount: 0,
     slayCount: 0,
-    overdriveCharge: 0,
-    overdriveReady: false,
-    focusBulletTime: 0, // 0~1：居合凝神自动子弹时间强度（瞄准超时 / 影子贴脸感应 / 详情页按住）
-    manualFocus: false, // 详情页按住屏幕主动开启凝神
+    overdriveCharge: openingHook ? OVERDRIVE_MAX_CHARGE : 0,
+    overdriveReady: Boolean(openingHook),
+    focusBulletTime: 0, // 0~1：凝神子弹时间强度（死神贴脸感应 / 久未出刀 / 详情页按住）
+    manualFocus: false,
     dda: {
       assist: 0,
       recentAimTimes: [],
@@ -249,14 +322,14 @@ export function createGameState({
     },
     nextGhostId: 1,
     player: {
-      mode: 'orbit', // 'orbit' | 'aim' | 'dash'
+      mode: 'orbit', // 单拍即斩：'orbit'（自带实时预瞄激光）| 'dash'（一闪拔刀）
       angle: startAngle,
       orbitDir: 1,
       x: startX,
       y: startY,
-      aimOffset: 0,
+      aimOffset: 0, // 开局激光正指圆心金玉与红鬼，0.1s 随手点就穿心必杀！
       aimSweepDir: 1,
-      aimAge: 0,
+      aimAge: 0, // 本次在圆壁等待出刀的耗时
       dashStartX: startX,
       dashStartY: startY,
       dashEndX: startX,
@@ -269,6 +342,7 @@ export function createGameState({
       dashGrazes: 0,
       dashSlays: 0,
       dashFullCleared: false,
+      dashWasOpeningHook: false,
       overdriveActive: false,
       grazedIds: new Set(),
       trail: [],
@@ -287,14 +361,14 @@ export function createGameState({
       collectedThisRound: false,
       lastSampleAt: 0,
     },
-    ghosts: [],
+    ghosts: openingHook ? createOpeningHookGhosts() : [],
     chordsHistory: [],
     deathInfo: null,
   };
 }
 
 function addOverdriveCharge(state, events, amount = 1) {
-  if (state.overdriveReady || state.player.overdriveActive || amount <= 0) return 0;
+  if (state.overdriveReady || state.player.overdriveActive || amount <= 0) return { gained: 0, newCharge: state.overdriveCharge };
   const before = state.overdriveCharge;
   state.overdriveCharge = Math.min(OVERDRIVE_MAX_CHARGE, state.overdriveCharge + amount);
   const gained = state.overdriveCharge - before;
@@ -302,13 +376,12 @@ function addOverdriveCharge(state, events, amount = 1) {
     state.overdriveReady = true;
     events.push({ type: 'overdrive_ready' });
   }
-  return gained;
+  return { gained, newCharge: state.overdriveCharge };
 }
 
 /**
- * 拔刀两拍单击入口：
- * - orbit -> 进入 aim（钉在圆壁，激光开始横扫全场），返回 'aim'
- * - aim   -> 锁定当前激光角并全速 dash 斩出（若暴走就绪则升级为炽金无敌斩），返回 'dash'
+ * 单拍即斩入口（One-Tap Instant Slash）：
+ * - orbit -> 0 延迟沿当前预瞄激光全速 dash 斩出（满 3 珠则自动炽金无敌斩），返回 'dash'
  * - dash  -> 一击定生死，忽略点击，返回 false
  */
 export function triggerTap(state) {
@@ -316,24 +389,12 @@ export function triggerTap(state) {
   const p = state.player;
 
   if (p.mode === 'orbit') {
-    p.mode = 'aim';
-    p.aimOffset = -p.orbitDir * AIM_MAX_SWEEP * 0.72;
-    p.aimSweepDir = p.orbitDir;
-    p.aimAge = 0;
-    state.recording.points.push({
-      t: state.recording.clock,
-      x: p.x,
-      y: p.y,
-      state: 'aim',
-    });
-    return 'aim';
-  }
-
-  if (p.mode === 'aim') {
     const chord = getAimChord(p, TRACK_RADIUS);
     if (state.dda) state.dda.lastAimDuration = p.aimAge;
     state.focusBulletTime = 0;
     state.manualFocus = false;
+    state.justStrippedPower = false;
+
     p.mode = 'dash';
     p.dashStartX = p.x;
     p.dashStartY = p.y;
@@ -347,6 +408,7 @@ export function triggerTap(state) {
     p.dashGrazes = 0;
     p.dashSlays = 0;
     p.dashFullCleared = false;
+    p.dashWasOpeningHook = state.isOpeningHook;
     p.grazedIds.clear();
 
     if (state.overdriveReady) {
@@ -484,8 +546,54 @@ function commitGhost(state) {
   return ghost;
 }
 
+function triggerFullClear(state, events, originX, originY, bonusUnit, isPrimarySlay) {
+  const p = state.player;
+  const ordered = state.ghosts
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.hypot(a.x - originX, a.y - originY) -
+        Math.hypot(b.x - originX, b.y - originY)
+    );
+  const targets = [];
+  let totalBonus = 0;
+  for (const victim of ordered) {
+    const hist = state.chordsHistory.find((c) => c.id === victim.id);
+    if (hist) hist.slain = true;
+    state.slayCount += 1;
+    p.dashSlays += 1;
+    const bonus = bonusUnit * p.dashSlays;
+    state.score += bonus;
+    totalBonus += bonus;
+    targets.push({ id: victim.id, x: victim.x, y: victim.y, bonus });
+  }
+  state.ghosts.length = 0;
+  p.dashFullCleared = true;
+  state.recording.collectedThisRound = false;
+
+  if (isPrimarySlay && targets.length > 0) {
+    events.push({
+      type: 'slay',
+      ghostId: targets[0].id,
+      x: originX,
+      y: originY,
+      bonus: totalBonus,
+      streak: targets.length,
+      fullClear: true,
+    });
+  }
+  events.push({
+    type: 'overdrive_full_clear',
+    x: originX,
+    y: originY,
+    targets,
+    totalBonus,
+    wasOpeningHook: p.dashWasOpeningHook,
+  });
+}
+
 /**
- * 推进一帧仿真，返回事件数组：'collect' | 'wall' | 'ghost_spawn' | 'graze' | 'overdrive_ready' | 'slay' | 'death'
+ * 推进一帧仿真，返回事件数组
  */
 export function stepGame(state, dt) {
   if (state.phase !== 'playing' || dt <= 0) return [];
@@ -502,22 +610,21 @@ export function stepGame(state, dt) {
   const wasOverdriveDash = p.mode === 'dash' && p.overdriveActive;
   const diff = getDifficultyProfile(state);
 
-  // 0. 居合凝神 · 自动子弹时间（瞄准耗时超过阈值 / 影子逼近危险距离 / 详情页按住触发）
+  // 0. 居合凝神 · 子弹时间（详情页按住 / 危险红鬼贴脸感应 / 久未出刀自动稳住）
   let desiredFocus = 0;
-  if (p.mode === 'aim') {
+  if (p.mode === 'orbit' && !state.isOpeningHook) {
     if (state.manualFocus) {
       desiredFocus = 1;
     } else {
       if (p.aimAge >= diff.focusTriggerSec) {
-        desiredFocus = Math.max(desiredFocus, clamp((p.aimAge - diff.focusTriggerSec) / 0.35, 0, 1));
+        desiredFocus = Math.max(desiredFocus, clamp((p.aimAge - diff.focusTriggerSec) / 0.4, 0, 0.85));
       }
-      // 死神本能感应：瞄准时有活跃影子贴近 110px 以内，自动拉起子弹时间给你留出刀反应
       for (let i = 0; i < state.ghosts.length; i++) {
         const g = state.ghosts[i];
-        if (!g.armed) continue;
+        if (!g.armed || state.overdriveReady) continue;
         const dNear = Math.hypot(g.x - p.x, g.y - p.y);
-        if (dNear < 110) {
-          desiredFocus = Math.max(desiredFocus, clamp((110 - dNear) / 48, 0.45, 0.92));
+        if (dNear < 115) {
+          desiredFocus = Math.max(desiredFocus, clamp((115 - dNear) / 52, 0.45, 0.92));
         }
       }
     }
@@ -527,18 +634,15 @@ export function stepGame(state, dt) {
     state.focusBulletTime = Math.max(0, state.focusBulletTime - safeDt * 12);
   }
 
-  // 1. 推进玩家运动
+  // 1. 推进玩家运动（orbit 自带实时预瞄扫摆；dash 音速拔刀）
   let landedThisStep = false;
   if (p.mode === 'orbit') {
-    p.angle += p.orbitDir * diff.orbitSpeed * safeDt;
-    p.x = Math.cos(p.angle) * TRACK_RADIUS;
-    p.y = Math.sin(p.angle) * TRACK_RADIUS;
-  } else if (p.mode === 'aim') {
     p.aimAge += safeDt;
+    const focusSlow = lerp(1.0, 0.35, state.focusBulletTime);
 
-    // 隐形准星吸附（Sticky Aim）：激光扫进金核命中带时减速咬住，滑出立刻恢复
+    // 隐形准星磁吸：当预瞄激光扫中金玉（或暴走状态下扫中任意红鬼）时，同步放缓圆壁滑行与扫摆，手感极稳！
     const curChord = getAimChord(p, TRACK_RADIUS);
-    const dLine = distPointToSegment(
+    const dTargetLine = distPointToSegment(
       state.target.x,
       state.target.y,
       p.x,
@@ -546,23 +650,38 @@ export function stepGame(state, dt) {
       curChord.endX,
       curChord.endY
     );
-    const inTargetBand = dLine <= PLAYER_RADIUS + TARGET_RADIUS + 8;
-    const stickyScale = inTargetBand ? diff.stickyMult : 1.0;
-
-    // 子弹时间扫速同步变慢（最低 0.52x），既方便瞄准又不至于原地冻住
-    const focusSweepScale = lerp(1.0, 0.52, state.focusBulletTime);
-    const effSweep = diff.sweepSpeed * stickyScale * focusSweepScale;
-
-    p.aimOffset += p.aimSweepDir * effSweep * safeDt;
-    if (p.aimOffset >= AIM_MAX_SWEEP) {
-      p.aimOffset = AIM_MAX_SWEEP;
-      p.aimSweepDir = -1;
-    } else if (p.aimOffset <= -AIM_MAX_SWEEP) {
-      p.aimOffset = -AIM_MAX_SWEEP;
-      p.aimSweepDir = 1;
+    let lockedOnTarget = dTargetLine <= PLAYER_RADIUS + TARGET_RADIUS + 10;
+    if (!lockedOnTarget && state.overdriveReady) {
+      for (let i = 0; i < state.ghosts.length; i++) {
+        const g = state.ghosts[i];
+        if (distPointToSegment(g.x, g.y, p.x, p.y, curChord.endX, curChord.endY) <= SLAY_DIST) {
+          lockedOnTarget = true;
+          break;
+        }
+      }
     }
+
+    const stickyScale = lockedOnTarget ? diff.stickyMult : 1.0;
+
+    if (state.isOpeningHook) {
+      // 倒叙开场首屏：缓慢优雅滑行，激光始终稳稳锁在中心红鬼+金玉上，用户随手一点 100% 炸爆全屏！
+      p.angle += p.orbitDir * 0.65 * safeDt;
+      p.aimOffset = Math.sin(state.elapsed * 1.4) * 0.08;
+    } else {
+      p.angle += p.orbitDir * diff.orbitSpeed * focusSlow * (lockedOnTarget ? 0.62 : 1.0) * safeDt;
+      p.aimOffset += p.aimSweepDir * diff.sweepSpeed * stickyScale * focusSlow * safeDt;
+      if (p.aimOffset >= AIM_MAX_SWEEP) {
+        p.aimOffset = AIM_MAX_SWEEP;
+        p.aimSweepDir = -1;
+      } else if (p.aimOffset <= -AIM_MAX_SWEEP) {
+        p.aimOffset = -AIM_MAX_SWEEP;
+        p.aimSweepDir = 1;
+      }
+    }
+    p.x = Math.cos(p.angle) * TRACK_RADIUS;
+    p.y = Math.sin(p.angle) * TRACK_RADIUS;
   } else {
-    const spd = p.overdriveActive ? DASH_SPEED * 1.15 : DASH_SPEED;
+    const spd = p.overdriveActive ? DASH_SPEED * 1.18 : DASH_SPEED;
     p.dashTraveled += spd * safeDt;
     if (p.dashTraveled >= p.dashDist) {
       p.x = p.dashEndX;
@@ -570,6 +689,9 @@ export function stepGame(state, dt) {
       p.angle = p.dashEndAngle;
       p.mode = 'orbit';
       p.orbitDir = -p.orbitDir;
+      p.aimAge = 0;
+      // 落地后把预瞄线微偏，避免落地瞬间卡死在同一条旧弦
+      p.aimOffset = clamp(-p.aimOffset * 0.45, -AIM_MAX_SWEEP * 0.5, AIM_MAX_SWEEP * 0.5);
       landedThisStep = true;
     } else {
       p.x = p.dashStartX + p.dashUx * p.dashTraveled;
@@ -597,7 +719,7 @@ export function stepGame(state, dt) {
     rec.lastSampleAt = rec.clock;
   }
 
-  // 2. 连续检测：吃金核 + 穿心暴击判定
+  // 2. 连续检测：劈碎金玉（非倒叙开场首刀才计入正式回合数，让玩家清完开局 5 鬼后正式从 0/3 封印起冲！）
   const dTarget = distPointToSegment(
     state.target.x,
     state.target.y,
@@ -606,7 +728,7 @@ export function stepGame(state, dt) {
     p.x,
     p.y
   );
-  if (dTarget <= PLAYER_RADIUS + TARGET_RADIUS + 4) {
+  if (dTarget <= PLAYER_RADIUS + TARGET_RADIUS + 5) {
     const tx = state.target.x;
     const ty = state.target.y;
     const chordDist =
@@ -614,31 +736,48 @@ export function stepGame(state, dt) {
         ? distPointToSegment(tx, ty, p.dashStartX, p.dashStartY, p.dashEndX, p.dashEndY)
         : dTarget;
     const bullseye = (p.mode === 'dash' || landedThisStep) && chordDist <= BULLSEYE_DIST;
-    state.collectedCount += 1;
-    if (bullseye) {
-      state.bullseyeCount += 1;
+
+    if (!p.dashWasOpeningHook) {
+      state.collectedCount += 1;
+      if (bullseye) state.bullseyeCount += 1;
+      const chargeRes = addOverdriveCharge(state, events, 1);
+      const baseGain = 100 + state.ghosts.length * 25;
+      const gain = bullseye ? baseGain * 2 : baseGain;
+      state.score += gain;
+      rec.collectedThisRound = true;
+      events.push({
+        type: 'collect',
+        x: tx,
+        y: ty,
+        gain,
+        bullseye,
+        chargeGain: chargeRes.gained,
+        chargeSlot: chargeRes.newCharge,
+        comboIndex: state.collectedCount,
+        brokeSeal: state.collectedCount <= 3 ? state.collectedCount : 0,
+      });
+    } else {
+      // 倒叙开场首刀吃金玉：加炫酷底分，但不算正式 3 回合
+      state.score += 300;
+      events.push({
+        type: 'collect',
+        x: tx,
+        y: ty,
+        gain: 300,
+        bullseye: true,
+        chargeGain: 0,
+        chargeSlot: 0,
+        comboIndex: 0,
+        brokeSeal: 0,
+        wasOpeningHook: true,
+      });
     }
-    const chargeGain = addOverdriveCharge(state, events, bullseye ? 2 : 1);
-    const baseGain = 100 + state.ghosts.length * 25;
-    const gain = bullseye ? baseGain * 2 : baseGain;
-    state.score += gain;
-    rec.collectedThisRound = true;
-    events.push({
-      type: 'collect',
-      x: tx,
-      y: ty,
-      gain,
-      bullseye,
-      chargeGain,
-      comboIndex: state.collectedCount,
-    });
     state.target = spawnNextTarget(state);
   }
 
-  // 3. 推进所有影子 & 检测暴走斩杀 / 碰撞 / 擦弹
-  // 凝神子弹时间期间，场上影子时间流速最低放缓至 0.28x，彻底消除“瞄准被贴墙堵死”
+  // 3. 推进所有红鬼 & 检测无敌全屏清场 / 致命碰撞 / 极限擦弹
   const focusGhostScale = lerp(1.0, 0.28, state.focusBulletTime);
-  const effectiveGhostDt = safeDt * diff.ghostTimeScale * focusGhostScale;
+  const effectiveGhostDt = safeDt * (state.isOpeningHook ? 0.45 : diff.ghostTimeScale) * focusGhostScale;
 
   for (let i = state.ghosts.length - 1; i >= 0; i--) {
     const g = state.ghosts[i];
@@ -662,52 +801,10 @@ export function stepGame(state, dt) {
 
     const dGhost = distPointToSegment(g.x, g.y, prevX, prevY, p.x, p.y);
 
-    // 暴走斩影状态：无敌！只要斩中任意一颗红影，立刻触发“次元乱斩 · 全屏清场”！
+    // 无敌暴走状态：只要斩中任意一颗红鬼，立刻引爆维吉尔全屏次元乱斩清光全场！
     if (wasOverdriveDash) {
       if (dGhost <= SLAY_DIST) {
-        const originX = g.x;
-        const originY = g.y;
-        const primaryId = g.id;
-        // 按离首杀点距离排序，清空全场所有红影
-        const ordered = state.ghosts
-          .slice()
-          .sort(
-            (a, b) =>
-              Math.hypot(a.x - originX, a.y - originY) -
-              Math.hypot(b.x - originX, b.y - originY)
-          );
-        const targets = [];
-        let totalBonus = 0;
-        for (const victim of ordered) {
-          const hist = state.chordsHistory.find((c) => c.id === victim.id);
-          if (hist) hist.slain = true;
-          state.slayCount += 1;
-          p.dashSlays += 1;
-          const bonus = 400 * p.dashSlays;
-          state.score += bonus;
-          totalBonus += bonus;
-          targets.push({ id: victim.id, x: victim.x, y: victim.y, bonus });
-        }
-        state.ghosts.length = 0;
-        // 触发全屏清场的大招回合免生新影，给玩家干干净净的真空喘息爽感！
-        p.dashFullCleared = true;
-        rec.collectedThisRound = false;
-        events.push({
-          type: 'slay',
-          ghostId: primaryId,
-          x: originX,
-          y: originY,
-          bonus: totalBonus,
-          streak: targets.length,
-          fullClear: true,
-        });
-        events.push({
-          type: 'overdrive_full_clear',
-          x: originX,
-          y: originY,
-          targets,
-          totalBonus,
-        });
+        triggerFullClear(state, events, g.x, g.y, 400, true);
         break;
       }
       continue;
@@ -746,8 +843,8 @@ export function stepGame(state, dt) {
       p.grazedIds.add(g.id);
       p.dashGrazes += 1;
       state.grazeCount += 1;
-      const chargeGain = addOverdriveCharge(state, events, 2);
-      const grazeBonus = 50 * p.dashGrazes;
+      const chargeRes = addOverdriveCharge(state, events, 1);
+      const grazeBonus = 60 * p.dashGrazes;
       state.score += grazeBonus;
       const ageSec = Math.max(1, Math.round(state.elapsed - g.bornAt));
       events.push({
@@ -756,7 +853,8 @@ export function stepGame(state, dt) {
         ageSec,
         streak: p.dashGrazes,
         bonus: grazeBonus,
-        chargeGain,
+        chargeGain: chargeRes.gained,
+        chargeSlot: chargeRes.newCharge,
         x: (p.x + g.x) * 0.5,
         y: (p.y + g.y) * 0.5,
         px: p.x,
@@ -767,40 +865,15 @@ export function stepGame(state, dt) {
     }
   }
 
-  // 4. 撞壁结算：若本刀为暴走无敌斩且落点金环内命中任意红影，同样链式引爆全屏清场！
+  // 4. 撞壁结算
   if (landedThisStep) {
-    if (wasOverdriveDash) {
-      const hitInRing = state.ghosts.some(
-        (g) => Math.hypot(g.x - p.x, g.y - p.y) <= OVERDRIVE_SHOCKWAVE_RADIUS
-      );
+    // 若为无敌斩且落点 220px 金环内命中红鬼（或倒叙首刀保底清场），链式清光全屏！
+    if (wasOverdriveDash && state.ghosts.length > 0) {
+      const hitInRing =
+        p.dashWasOpeningHook ||
+        state.ghosts.some((g) => Math.hypot(g.x - p.x, g.y - p.y) <= OVERDRIVE_SHOCKWAVE_RADIUS);
       if (hitInRing) {
-        const ordered = state.ghosts
-          .slice()
-          .sort(
-            (a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y)
-          );
-        const targets = [];
-        let totalBonus = 0;
-        for (const victim of ordered) {
-          const hist = state.chordsHistory.find((c) => c.id === victim.id);
-          if (hist) hist.slain = true;
-          state.slayCount += 1;
-          p.dashSlays += 1;
-          const bonus = 350 * p.dashSlays;
-          state.score += bonus;
-          totalBonus += bonus;
-          targets.push({ id: victim.id, x: victim.x, y: victim.y, bonus });
-        }
-        state.ghosts.length = 0;
-        p.dashFullCleared = true;
-        rec.collectedThisRound = false;
-        events.push({
-          type: 'overdrive_full_clear',
-          x: p.x,
-          y: p.y,
-          targets,
-          totalBonus,
-        });
+        triggerFullClear(state, events, p.x, p.y, 350, false);
       } else {
         events.push({
           type: 'overdrive_shockwave',
@@ -814,6 +887,21 @@ export function stepGame(state, dt) {
     }
 
     p.overdriveActive = false;
+
+    // 倒叙开场首刀结束：瞬间剥夺无敌剑气 + 刷出第 1 只真正索命红鬼，完成“先给高潮再卖危机”的戏剧反转！
+    if (p.dashWasOpeningHook) {
+      state.isOpeningHook = false;
+      state.justStrippedPower = true;
+      p.dashWasOpeningHook = false;
+      rec.collectedThisRound = false;
+      rec.points = [{ t: 0, x: p.x, y: p.y, state: 'orbit' }];
+      rec.clock = 0;
+      const firstRealGhost = spawnPostHookFirstGhost(state);
+      events.push({ type: 'opening_power_stripped', ghostId: firstRealGhost.id, x: firstRealGhost.x, y: firstRealGhost.y });
+      events.push({ type: 'wall', x: p.x, y: p.y });
+      return events;
+    }
+
     updateDdaAfterDash(state, rec.collectedThisRound || p.dashFullCleared, state.dda ? state.dda.lastAimDuration : 0);
     events.push({ type: 'wall', x: p.x, y: p.y });
     if (rec.collectedThisRound && !p.dashFullCleared) {

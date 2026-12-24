@@ -1,11 +1,10 @@
-// 详情页独立场景：无缝接续 Feed 进度 + 顶部切「无尽 / 今日同序」 + 按住进 0.35x 子弹时间微调出刀
+// 详情页独立场景：单拍即斩 + 按住进满格凝神子弹时间微调、松手斩出 + 顶部切「无尽 / 今日同序」
 
 import { createGameState, triggerTap, stepGame } from '../core/engine.js';
 import {
   buildArenaLayout,
   hitTestRect,
   createFxState,
-  spawnRing,
   spawnTapRipple,
   updateFx,
   renderGame,
@@ -13,12 +12,12 @@ import {
 import { consumeGameEvents, onDashLaunch } from '../core/session-fx.js';
 import { unlockAudio, playSfx, vibrate } from '../core/audio.js';
 
-const BULLET_TIME_HOLD_MS = 120;
-const BULLET_TIME_MAX_SEC = 1.8;
+const BULLET_TIME_HOLD_MS = 110;
+const BULLET_TIME_MAX_SEC = 2.4;
 
 export function createDetailScene(shared) {
   let layout = null;
-  let down = null; // { id, x, y, time, startedInAim }
+  let down = null;
   let bulletTimeActive = false;
   let bulletTimeUsed = 0;
 
@@ -26,14 +25,14 @@ export function createDetailScene(shared) {
     if (!rawInfo || !rawInfo.viewportW || !rawInfo.viewportH) return false;
     const { cssX, cssY, viewportW, viewportH } = rawInfo;
     if (!Number.isFinite(cssX) || !Number.isFinite(cssY)) return false;
-    if (cssX < 24) return true; // 左侧系统右滑返回
-    if (cssX > viewportW - 44) return true; // 右侧 44pt 个人主页热区
-    if (cssY > viewportH - 28) return true; // 底部系统手势条
+    if (cssX < 24) return true;
+    if (cssX > viewportW - 44) return true;
+    if (cssY > viewportH - 28) return true;
     return false;
   }
 
-  function startMode(mode) {
-    shared.state = createGameState({ mode });
+  function startMode(mode, withHook = false) {
+    shared.state = createGameState({ mode, openingHook: withHook });
     shared.fx = createFxState();
     bulletTimeActive = false;
     bulletTimeUsed = 0;
@@ -45,35 +44,31 @@ export function createDetailScene(shared) {
     down = null;
     bulletTimeActive = false;
     bulletTimeUsed = 0;
+    if (shared.state) shared.state.manualFocus = false;
   }
 
   function handleActionTap(designPt) {
     unlockAudio();
     const { state, fx } = shared;
 
-    // 顶部「无尽 / 今日同序」模式切换胶囊
     if (layout && hitTestRect(designPt, layout.endlessBtn)) {
-      if (state.mode !== 'endless' || state.phase === 'gameover') startMode('endless');
+      if (state.mode !== 'endless' || state.phase === 'gameover') startMode('endless', false);
       return;
     }
     if (layout && hitTestRect(designPt, layout.dailyBtn)) {
-      if (state.mode !== 'daily' || state.phase === 'gameover') startMode('daily');
+      if (state.mode !== 'daily' || state.phase === 'gameover') startMode('daily', false);
       return;
     }
 
     if (state.phase === 'gameover') {
-      if (fx.deathAge >= 0.4) {
-        startMode(state.mode);
+      if (fx.deathAge >= 0.35) {
+        startMode(state.mode, false);
       }
       return;
     }
 
     const action = triggerTap(state);
-    if (action === 'aim') {
-      spawnRing(fx, state.player.x, state.player.y, '#74f0ff', 54, 0.24, 3);
-      playSfx('lock', 0.75);
-      vibrate('light');
-    } else if (action === 'dash') {
+    if (action === 'dash') {
       if (layout) {
         const ax = (designPt.x - layout.arenaCx) / layout.arenaScale;
         const ay = (designPt.y - layout.arenaCy) / layout.arenaScale;
@@ -110,7 +105,11 @@ export function createDetailScene(shared) {
           x: designPt.x,
           y: designPt.y,
           time: performance.now(),
-          startedInAim: !inModeBar && shared.state.phase === 'playing' && shared.state.player.mode === 'aim',
+          canFocus:
+            !inModeBar &&
+            shared.state.phase === 'playing' &&
+            shared.state.player.mode === 'orbit' &&
+            !shared.state.isOpeningHook,
         };
         bulletTimeActive = false;
         bulletTimeUsed = 0;
@@ -119,7 +118,6 @@ export function createDetailScene(shared) {
         const wasBullet = bulletTimeActive;
         const dist = Math.hypot(designPt.x - down.x, designPt.y - down.y);
         clearHold();
-        // 按住进入子弹时间后松手直接斩出；否则常规点击触发
         if (wasBullet || dist <= 40) {
           handleActionTap(designPt);
         }
@@ -130,19 +128,13 @@ export function createDetailScene(shared) {
     update(dt) {
       const { state, fx } = shared;
 
-      // 详情页专属：aim 状态按住超过 120ms 立即主动激活满格凝神子弹时间，最多 2.2 秒
-      if (
-        down &&
-        down.startedInAim &&
-        state.phase === 'playing' &&
-        state.player.mode === 'aim'
-      ) {
+      if (down && down.canFocus && state.phase === 'playing' && state.player.mode === 'orbit') {
         if (!bulletTimeActive && performance.now() - down.time >= BULLET_TIME_HOLD_MS) {
           bulletTimeActive = true;
         }
         if (bulletTimeActive) {
           bulletTimeUsed += dt;
-          if (bulletTimeUsed >= 2.2) {
+          if (bulletTimeUsed >= BULLET_TIME_MAX_SEC) {
             bulletTimeActive = false;
           }
         }
@@ -157,11 +149,12 @@ export function createDetailScene(shared) {
         return;
       }
 
+      const simDt = fx.nearMissSlowmo > 0 ? dt * 0.32 : dt;
       if (state.phase === 'playing') {
-        const events = stepGame(state, dt);
+        const events = stepGame(state, simDt);
         consumeGameEvents(shared, events, layout);
       }
-      updateFx(fx, dt, state.phase === 'gameover', state);
+      updateFx(fx, simDt, state.phase === 'gameover', state, dt);
     },
     render(ctx) {
       if (!layout) return;
