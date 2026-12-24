@@ -248,10 +248,10 @@ function createOpeningHookGhosts() {
 function spawnPostHookFirstGhost(state) {
   const p = state.player;
   const oppAngle = p.angle + Math.PI;
-  const ax = Math.cos(oppAngle) * (TRACK_RADIUS * 0.72);
-  const ay = Math.sin(oppAngle) * (TRACK_RADIUS * 0.72);
-  const bx = Math.cos(oppAngle + Math.PI * 0.65) * (TRACK_RADIUS * 0.72);
-  const by = Math.sin(oppAngle + Math.PI * 0.65) * (TRACK_RADIUS * 0.72);
+  const ax = Math.cos(oppAngle) * TRACK_RADIUS;
+  const ay = Math.sin(oppAngle) * TRACK_RADIUS;
+  const bx = Math.cos(oppAngle + Math.PI * 0.82) * TRACK_RADIUS;
+  const by = Math.sin(oppAngle + Math.PI * 0.82) * TRACK_RADIUS;
   const id = state.nextGhostId++;
   const ghost = {
     id,

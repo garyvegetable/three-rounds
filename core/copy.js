@@ -27,6 +27,15 @@ export function getUiText(key) {
       ? 'Tap / Space to slash · Hold for Bullet Time'
       : '点一下立刻斩出 · 按住屏幕/空格进子弹时间微调',
     seals: en ? ['I', 'II', 'III'] : ['壹', '贰', '叁'],
+    gameoverHeader: en ? 'RUN TERMINATED' : '本 局 结 算',
+    gameoverRoundsUnit: en ? 'ROUNDS' : '回合',
+    gameoverNewBest: en ? '★ NEW BEST' : '★ 新纪录',
+    gameoverScore: en ? 'SCORE' : '本局得分',
+    gameoverSlays: en ? 'SLAYS' : '斩灭',
+    gameoverGraze: en ? 'GRAZE' : '擦弹',
+    gameoverTapAnywhere: en ? 'TAP ANYWHERE · PLAY AGAIN' : '点击屏幕任意位置 · 立即重开',
+    gameoverBestLabel: en ? 'ALL-TIME BEST' : '历史最高',
+    gameoverDailyBestLabel: en ? 'TODAY BEST' : '今日最高',
   };
   return map[key];
 }

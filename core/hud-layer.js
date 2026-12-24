@@ -6,13 +6,10 @@ import {
   getUiText,
   formatHudScoreSub,
   formatDailyPillLabel,
-  formatDeathStatsLine,
   getRoundTaunt,
   getGuideHint,
-  getDeathTaunt,
-  getRestartLabel,
-  getRankBadge,
 } from './copy.js';
+import { drawGameOverModal } from './gameover-modal.js';
 import { DESIGN_W, DESIGN_H } from './renderer.js';
 
 const FONT = '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
@@ -298,9 +295,9 @@ export function buildHudDirtyKey(state, fx, layout, opts) {
   // 仅在短时弹入动画、死亡动画或有动态砸屏字/飘字时按步长脏更新；平时完全静态 0 重绘！
   const tauntPopBucket = fx.tauntPopAge < 0.25 ? Math.floor(fx.tauntPopAge * 45) : 99;
   const deathBucket = isDead
-    ? fx.deathAge < 0.72
+    ? fx.deathAge < 0.95
       ? Math.floor(fx.deathAge * 45)
-      : 100 + Math.floor((fx.deathAge * 12) % 24)
+      : 100 + Math.floor((fx.deathAge * 14) % 28)
     : -1;
   const dynKey =
     fx.mangaSlams.length > 0 || fx.floaters.length > 0
@@ -372,9 +369,8 @@ export function createHudLayer() {
     const cx = layout.arenaCx;
     const maxBannerW = Math.max(260, layout.w - 36);
 
-    drawDetailModeBar(ctx, layout, state, archive);
-
     if (!isDead) {
+      drawDetailModeBar(ctx, layout, state, archive);
       const taunt = fx.lastTauntText;
       drawThreeSealsHud(ctx, cx, layout.hudTop + 44, rounds, isOverdrive, state.isOpeningHook);
 
@@ -471,76 +467,9 @@ export function createHudLayer() {
       }
       ctx.restore();
     } else if (state.deathInfo) {
-      const d = state.deathInfo;
-      const taunt = getDeathTaunt(d);
-      const slamS = mangaSlamScale(fx.deathAge, 2.35);
-      const slamJ = fx.deathAge < 0.22 ? 8 * (1 - fx.deathAge / 0.22) : 0;
-
-      const splitIdx = taunt.search(/[，。！？.,!]\s*/);
-      const hasTwoLines = splitIdx > 2 && splitIdx < taunt.length - 3;
-      if (hasTwoLines) {
-        drawMangaBannerText(ctx, taunt.slice(0, splitIdx + 1).trim(), cx - 12, layout.hudTop + 44, {
-          size: 46,
-          color: '#ffffff',
-          accent: '#ff1f5a',
-          angle: -0.05,
-          scale: slamS,
-          jitter: slamJ,
-          withSlashBar: true,
-          maxWidth: maxBannerW,
-        });
-        drawMangaBannerText(ctx, taunt.slice(splitIdx + 1).trim(), cx + 12, layout.hudTop + 112, {
-          size: 48,
-          color: '#ffe869',
-          accent: '#0d1020',
-          angle: 0.032,
-          scale: fx.deathAge > 0.06 ? mangaSlamScale(fx.deathAge - 0.06, 2.2) : 0.01,
-          jitter: slamJ,
-          withSlashBar: true,
-          maxWidth: maxBannerW,
-        });
-      } else {
-        drawMangaBannerText(ctx, taunt, cx, layout.hudTop + 76, {
-          size: 50,
-          color: '#ffffff',
-          accent: '#ff1f5a',
-          angle: -0.045,
-          scale: slamS,
-          jitter: slamJ,
-          withSlashBar: true,
-          maxWidth: maxBannerW,
-        });
-      }
-
-      ctx.save();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      ctx.font = `900 25px ${FONT}`;
-      ctx.fillStyle = '#ffe878';
-      ctx.fillText(getRankBadge(d.totalGhosts), cx, layout.hudTop + 168);
-
-      ctx.font = `700 21px ${FONT}`;
-      ctx.fillStyle = '#f2f7ff';
-      ctx.fillText(
-        formatDeathStatsLine(d, bestRounds, archive),
-        cx,
-        layout.hudTop + 204
-      );
-
-      if (fx.deathAge >= 0.35) {
-        const btnAge = fx.deathAge - 0.35;
-        const pulse = 1 + 0.04 * Math.sin(btnAge * 6.5);
-        drawMangaBannerText(ctx, getRestartLabel(d.totalGhosts), cx, layout.slamY, {
-          size: 40,
-          color: '#ffffff',
-          accent: '#ff235d',
-          angle: -0.025,
-          scale: mangaSlamScale(btnAge, 1.6) * pulse,
-          withSlashBar: true,
-          maxWidth: Math.min(460, maxBannerW),
-        });
-      }
-      ctx.restore();
+      drawGameOverModal(ctx, layout, state, fx, bestRounds, archive, DESIGN_W, DESIGN_H);
+      // 模式切换胶囊压在暗幕之上，玩家结算时也可一键切换无尽/今日同序
+      drawDetailModeBar(ctx, layout, state, archive);
     }
 
     // 飘字（仅当存在时绘制）

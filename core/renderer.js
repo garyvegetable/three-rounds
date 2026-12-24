@@ -15,10 +15,10 @@ import {
 import {
   getRoundTaunt,
   getGuideHint,
-  getDeathTaunt,
-  getRestartLabel,
   getRankBadge,
 } from './copy.js';
+import { drawGameOverModal } from './gameover-modal.js';
+import { getSpriteBank, getFlipbookCell, getGhostSpinAngle } from './sprite-atlas.js';
 
 export const DESIGN_W = 720;
 export const DESIGN_H = 1560;
@@ -203,6 +203,7 @@ export function createFxState() {
     slashTears: [],
     dimensionSlashes: [],
     slicedGhosts: [],
+    flipbooks: [], // TsubuNova 16 帧透明 PNG 序列帧爆发
     grazeArcs: [],
     afterimages: [],
     embers: [],
@@ -413,6 +414,23 @@ export function spawnSlicedGhost(fx, x, y, cutAngle, color = '#ff2863') {
   }
 }
 
+export function spawnFlipbook(fx, kind, x, y, opts = {}) {
+  if (!fx.flipbooks) fx.flipbooks = [];
+  if (fx.flipbooks.length >= 28) fx.flipbooks.shift();
+  fx.flipbooks.push({
+    kind,
+    x,
+    y,
+    size: opts.size || 170,
+    angle: opts.angle ?? Math.random() * Math.PI * 2,
+    age: 0,
+    dur: opts.dur || 0.44,
+    alpha: opts.alpha ?? 1,
+    tint: opts.tint || '#ffffff',
+    additive: opts.additive !== false,
+  });
+}
+
 export function spawnGrazeArc(fx, x1, y1, x2, y2) {
   fx.grazeArcs.push({
     x1,
@@ -570,6 +588,14 @@ export function updateFx(fx, dt, isGameover, state = null, realDt = dt) {
     sg.vy *= Math.pow(0.18, dt);
     sg.angle += sg.vRot * dt;
     if (sg.age >= sg.dur) fx.slicedGhosts.splice(i, 1);
+  }
+
+  if (fx.flipbooks) {
+    for (let i = fx.flipbooks.length - 1; i >= 0; i--) {
+      const fb = fx.flipbooks[i];
+      fb.age += realDt;
+      if (fb.age >= fb.dur) fx.flipbooks.splice(i, 1);
+    }
   }
 
   for (let i = fx.grazeArcs.length - 1; i >= 0; i--) {
@@ -856,125 +882,153 @@ function drawThreeSealsHud(ctx, cx, y, rounds, isOverdrive, beatPulse, isOpening
   ctx.restore();
 }
 
-// 玩家视觉母题：居合白刃光梭（带锋利剑尖与双翼，不再是抽象白球）
-function drawPlayerBlade(ctx, x, y, headingAngle, isDash, isOverdrive, squashAmt, squashAngle) {
+// 玩家视觉母题：纯粹 HDR 居合流光刀气（无硬黑描边，纯白锋芒 + 流动青焰/炽金圣焰）
+function drawPlayerBlade(ctx, x, y, headingAngle, isDash, isOverdrive, squashAmt, squashAngle, elapsed = 0) {
+  const sprites = getSpriteBank();
+  const r = isOverdrive ? PLAYER_RADIUS + 4 : PLAYER_RADIUS + 2;
+
+  if (sprites.orbFire && sprites.orbFire.ready) {
+    const pFire = (elapsed * (isDash ? 2.0 : 1.25)) % 1;
+    const cell = getFlipbookCell(sprites.orbFire.spec, pFire);
+    const fSize = r * (isDash ? 3.6 : 3.2);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(headingAngle + elapsed * 3.2);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = isOverdrive ? 0.85 : 0.65;
+    ctx.drawImage(sprites.orbFire.img, cell.sx, cell.sy, cell.sw, cell.sh, -fSize * 0.5, -fSize * 0.5, fSize, fSize);
+    ctx.restore();
+  }
+
   ctx.save();
   ctx.translate(x, y);
   if (isDash) {
     ctx.rotate(headingAngle);
-    ctx.scale(2.3, 0.68);
+    ctx.scale(2.35, 0.64);
   } else if (squashAmt > 0.01) {
     ctx.rotate(squashAngle);
-    ctx.scale(1 - squashAmt * 0.38, 1 + squashAmt * 0.42);
+    ctx.scale(1 - squashAmt * 0.36, 1 + squashAmt * 0.4);
   } else {
     ctx.rotate(headingAngle);
   }
 
-  const r = isOverdrive ? PLAYER_RADIUS + 4 : PLAYER_RADIUS + 2;
-  // 外层光刃轮廓（双层零 shadowBlur）
-  ctx.fillStyle = isOverdrive ? 'rgba(255, 190, 35, 0.42)' : 'rgba(85, 236, 255, 0.38)';
+  ctx.globalCompositeOperation = 'lighter';
+  ctx.fillStyle = isOverdrive ? 'rgba(255, 195, 42, 0.48)' : 'rgba(62, 232, 255, 0.45)';
   ctx.beginPath();
-  ctx.moveTo(r * 1.65, 0);
-  ctx.lineTo(-r * 0.35, -r * 1.15);
-  ctx.lineTo(-r * 1.1, 0);
-  ctx.lineTo(-r * 0.35, r * 1.15);
+  ctx.moveTo(r * 1.95, 0);
+  ctx.lineTo(-r * 0.32, -r * 1.22);
+  ctx.lineTo(-r * 1.2, 0);
+  ctx.lineTo(-r * 0.32, r * 1.22);
   ctx.closePath();
   ctx.fill();
 
-  // 主体锐利白刃/炽金剑身
-  ctx.fillStyle = isOverdrive ? '#ffe878' : '#ffffff';
-  ctx.strokeStyle = '#05060c';
-  ctx.lineWidth = 2.5;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.fillStyle = isOverdrive ? '#fff2a6' : '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(r * 1.38, 0);
-  ctx.lineTo(-r * 0.28, -r * 0.78);
-  ctx.lineTo(-r * 0.85, 0);
-  ctx.lineTo(-r * 0.28, r * 0.78);
+  ctx.moveTo(r * 1.55, 0);
+  ctx.lineTo(-r * 0.25, -r * 0.72);
+  ctx.lineTo(-r * 0.92, 0);
+  ctx.lineTo(-r * 0.25, r * 0.72);
   ctx.closePath();
   ctx.fill();
-  ctx.stroke();
 
-  // 中心剑脊高光
-  ctx.fillStyle = isOverdrive ? '#ffffff' : '#8ef8ff';
+  ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(r * 0.9, 0);
-  ctx.lineTo(-r * 0.2, -r * 0.25);
-  ctx.lineTo(-r * 0.5, 0);
-  ctx.lineTo(-r * 0.2, r * 0.25);
+  ctx.moveTo(r * 1.15, 0);
+  ctx.lineTo(-r * 0.18, -r * 0.28);
+  ctx.lineTo(-r * 0.58, 0);
+  ctx.lineTo(-r * 0.18, r * 0.28);
   ctx.closePath();
   ctx.fill();
 
   ctx.restore();
 }
 
-// 红影视觉母题：猩红鬼刃/赤瞳残魂（一眼识别为索命恶鬼，0 文字教学！）
+// 红影视觉母题：纯光焰能量体（双层错相 TsubuNova 3D 火焰 + 移动高速狂转白红熔核！）
 function drawRedDemonGhost(ctx, g, elapsed, isKiller, isOverdrive, isDead, focusAmt) {
+  const sprites = getSpriteBank();
   const warmupRatio = Math.min(1, g.age / GHOST_WARMUP_SEC);
-  const alpha = g.armed ? 1 : 0.34 + warmupRatio * 0.45;
+  const alpha = g.armed ? 1 : 0.34 + warmupRatio * 0.48;
   const r = isKiller ? GHOST_RADIUS + 4 : GHOST_RADIUS + 1;
-  const rot = g.age * (g.dashing ? 8.5 : 3.2) + g.id * 1.3;
+  const spin = getGhostSpinAngle(g, isDead);
 
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(g.x, g.y);
 
-  // 外层血气光环（零 shadowBlur）
-  ctx.fillStyle = isKiller ? 'rgba(255, 255, 255, 0.35)' : 'rgba(255, 32, 92, 0.32)';
+  // 外层血色光晕
+  ctx.fillStyle = isKiller ? 'rgba(255, 80, 120, 0.42)' : 'rgba(255, 32, 82, 0.34)';
   ctx.beginPath();
-  ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 1.75, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4 刃旋转鬼刺轮廓
-  ctx.save();
-  ctx.rotate(rot);
-  ctx.fillStyle = isKiller ? '#ff104d' : g.dashing ? '#ff2a62' : '#d61c52';
-  ctx.strokeStyle = '#05060c';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (Math.PI * 2 * i) / 8;
-    const rad = i % 2 === 0 ? r * 1.35 : r * 0.68;
-    if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
-    else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+  // 双层错相 TsubuNova 3D 体积旋转血焰
+  if (sprites.orbFire && sprites.orbFire.ready) {
+    const pOuter = ((elapsed * (g.dashing ? 1.75 : 1.12) + g.id * 0.29) % 1 + 1) % 1;
+    const pInner = (pOuter + 0.5) % 1;
+    const cOuter = getFlipbookCell(sprites.orbFire.spec, pOuter);
+    const cInner = getFlipbookCell(sprites.orbFire.spec, pInner);
+    const sOuter = r * (g.dashing ? 5.3 : 4.5);
+    const sInner = sOuter * 0.62;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = alpha * (g.dashing ? 0.94 : 0.84);
+    ctx.rotate(spin * 0.65);
+    ctx.drawImage(sprites.orbFire.img, cOuter.sx, cOuter.sy, cOuter.sw, cOuter.sh, -sOuter * 0.5, -sOuter * 0.5, sOuter, sOuter);
+    ctx.rotate(-spin * 1.6);
+    ctx.drawImage(sprites.orbFire.img, cInner.sx, cInner.sy, cInner.sw, cInner.sh, -sInner * 0.5, -sInner * 0.5, sInner, sInner);
+    ctx.restore();
   }
-  ctx.closePath();
+
+  // 高速旋转白红熔核 + 十字血芒
+  ctx.save();
+  ctx.rotate(spin);
+  ctx.fillStyle = isKiller ? '#ffffff' : '#ff4d73';
+  const fl = r * (g.dashing ? 1.48 : 1.08);
+  const fw = r * 0.22;
+  for (let i = 0; i < 2; i++) {
+    ctx.rotate(i * Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(fl, 0);
+    ctx.lineTo(0, -fw);
+    ctx.lineTo(-fl, 0);
+    ctx.lineTo(0, fw);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = '#fff0ec';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * (g.dashing ? 0.62 : 0.52), 0, Math.PI * 2);
   ctx.fill();
-  ctx.stroke();
   ctx.restore();
 
-  // 猩红竖瞳光核（强烈生物敌意感！）
-  ctx.fillStyle = isKiller ? '#ffffff' : '#ffccd8';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.28, r * 0.56, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#140308';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.11, r * 0.36, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 无敌满格时：所有红鬼直接挂上闪烁金色 ✕ 猎物斩杀锁！
+  // 无敌满格时：所有红焰外圈挂上旋转金色猎杀瞄准环
   if (isOverdrive && !isDead) {
-    const pulseR = r + 10 + Math.sin(elapsed * 18) * 2.5;
+    const pulseR = r * 1.78 + 4 + Math.sin(elapsed * 18) * 2.5;
+    ctx.save();
+    ctx.rotate(elapsed * 2.4);
+    ctx.setLineDash([12, 8]);
     ctx.strokeStyle = '#ffe97a';
     ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.arc(0, 0, pulseR, 0, Math.PI * 2);
     ctx.stroke();
-
-    const c = r * 0.72;
+    ctx.setLineDash([]);
     ctx.strokeStyle = '#fff9d6';
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-c, -c);
-    ctx.lineTo(c, c);
-    ctx.moveTo(c, -c);
-    ctx.lineTo(-c, c);
-    ctx.stroke();
+    for (let k = 0; k < 4; k++) {
+      const a = k * Math.PI * 0.5 + Math.PI * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(a) * (pulseR - 5), Math.sin(a) * (pulseR - 5));
+      ctx.lineTo(Math.cos(a) * (pulseR + 7), Math.sin(a) * (pulseR + 7));
+      ctx.stroke();
+    }
+    ctx.restore();
   } else if (g.armed && focusAmt > 0.22 && !isDead) {
     ctx.strokeStyle = `rgba(98, 240, 255, ${focusAmt * 0.78})`;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(0, 0, r + 7, 0, Math.PI * 2);
+    ctx.arc(0, 0, r * 1.72 + 5, 0, Math.PI * 2);
     ctx.stroke();
   } else if (!g.armed) {
     ctx.strokeStyle = '#ff6b93';
@@ -987,10 +1041,10 @@ function drawRedDemonGhost(ctx, g, elapsed, isKiller, isOverdrive, isDead, focus
   ctx.restore();
 }
 
-// 金核视觉母题：裂纹封印金玉（锁定时裂纹炽白发亮 + 旋转星芒准星）
+// 金核视觉母题：炽金日冕圣火恒星（双层错相 TsubuNova 3D 火焰 + 纯白金星芒核）
 function drawGoldenSealTarget(ctx, tgt, elapsed, beatPulse, targetLocked, targetBullseye) {
-  const pulse = 1 + Math.sin(tgt.pulse) * 0.11 + beatPulse * 0.1;
-  const spin = elapsed * 2.1;
+  const sprites = getSpriteBank();
+  const pulse = 1 + Math.sin(tgt.pulse) * 0.1 + beatPulse * 0.09;
 
   const wave = (elapsed * 1.5) % 1;
   ctx.save();
@@ -1003,50 +1057,50 @@ function drawGoldenSealTarget(ctx, tgt, elapsed, beatPulse, targetLocked, target
 
   ctx.save();
   ctx.translate(tgt.x, tgt.y);
-  ctx.rotate(spin);
   ctx.scale(pulse, pulse);
 
-  // 外层金晕（零 shadowBlur）
-  ctx.fillStyle = targetBullseye ? 'rgba(255, 240, 140, 0.38)' : 'rgba(255, 198, 45, 0.28)';
-  ctx.beginPath();
-  ctx.arc(0, 0, TARGET_RADIUS * 1.45, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 八角切面金玉
-  ctx.fillStyle = targetBullseye ? '#fff9c4' : '#ffd54f';
-  ctx.strokeStyle = '#05060c';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (Math.PI * 2 * i) / 8;
-    const rad = i % 2 === 0 ? TARGET_RADIUS * 1.06 : TARGET_RADIUS * 0.84;
-    if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
-    else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+  // 双层错相炽金圣焰
+  if (sprites.orbFire && sprites.orbFire.ready) {
+    const pOuter = (elapsed * 1.05) % 1;
+    const pInner = (pOuter + 0.5) % 1;
+    const cOuter = getFlipbookCell(sprites.orbFire.spec, pOuter);
+    const cInner = getFlipbookCell(sprites.orbFire.spec, pInner);
+    const sOuter = TARGET_RADIUS * (targetBullseye ? 5.3 : targetLocked ? 4.75 : 4.3);
+    const sInner = sOuter * 0.68;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = targetBullseye ? 0.96 : 0.88;
+    ctx.rotate(-elapsed * 1.15);
+    ctx.drawImage(sprites.orbFire.img, cOuter.sx, cOuter.sy, cOuter.sw, cOuter.sh, -sOuter * 0.5, -sOuter * 0.5, sOuter, sOuter);
+    ctx.rotate(elapsed * 3.25);
+    ctx.drawImage(sprites.orbFire.img, cInner.sx, cInner.sy, cInner.sw, cInner.sh, -sInner * 0.5, -sInner * 0.5, sInner, sInner);
+    ctx.restore();
   }
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
 
-  // 内晶核
+  // 纯光白金星芒核
+  ctx.fillStyle = targetBullseye ? 'rgba(255, 246, 180, 0.52)' : 'rgba(255, 206, 60, 0.36)';
+  ctx.beginPath();
+  ctx.arc(0, 0, TARGET_RADIUS * 1.25, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.rotate(elapsed * 1.6);
+  ctx.fillStyle = '#fff9d6';
+  const sl = TARGET_RADIUS * (targetBullseye ? 1.45 : 1.05);
+  const sw = TARGET_RADIUS * 0.26;
+  for (let i = 0; i < 2; i++) {
+    ctx.rotate(i * Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(sl, 0);
+    ctx.lineTo(0, -sw);
+    ctx.lineTo(-sl, 0);
+    ctx.lineTo(0, sw);
+    ctx.closePath();
+    ctx.fill();
+  }
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(0, -TARGET_RADIUS * 0.45);
-  ctx.lineTo(TARGET_RADIUS * 0.4, 0);
-  ctx.lineTo(0, TARGET_RADIUS * 0.45);
-  ctx.lineTo(-TARGET_RADIUS * 0.4, 0);
-  ctx.closePath();
+  ctx.arc(0, 0, TARGET_RADIUS * 0.58, 0, Math.PI * 2);
   ctx.fill();
-
-  // 锁定时浮现炽白崩裂斩纹！
-  if (targetLocked) {
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-TARGET_RADIUS * 0.85, -TARGET_RADIUS * 0.3);
-    ctx.lineTo(0, 2);
-    ctx.lineTo(TARGET_RADIUS * 0.85, TARGET_RADIUS * 0.35);
-    ctx.stroke();
-  }
   ctx.restore();
 
   if (targetLocked) {
@@ -1365,29 +1419,27 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   }
   ctx.restore();
 
-  // 3. 历史切弦星图
+  // 3. 历史切弦星图（战斗中保持纯净无残留红线，仅死亡定格高亮致命轨迹）
   const killerId = state.deathInfo ? state.deathInfo.killerId : -1;
-  for (let i = 0; i < state.chordsHistory.length; i++) {
-    const ch = state.chordsHistory[i];
-    if (ch.slain && !isDead) continue;
-    const isKiller = isDead && ch.id === killerId;
-    ctx.beginPath();
-    ctx.moveTo(ch.ax, ch.ay);
-    ctx.lineTo(ch.bx, ch.by);
-    if (isKiller) {
-      ctx.strokeStyle = 'rgba(255, 58, 108, 0.96)';
-      ctx.lineWidth = 5.5;
-    } else if (ch.slain) {
-      ctx.strokeStyle = 'rgba(255, 217, 90, 0.22)';
-      ctx.lineWidth = 1.5;
-    } else if (isDead) {
-      ctx.strokeStyle = 'rgba(255, 92, 138, 0.36)';
-      ctx.lineWidth = 2;
-    } else {
-      ctx.strokeStyle = 'rgba(255, 76, 126, 0.14)';
-      ctx.lineWidth = 1.5;
+  if (isDead) {
+    for (let i = 0; i < state.chordsHistory.length; i++) {
+      const ch = state.chordsHistory[i];
+      const isKiller = ch.id === killerId;
+      ctx.beginPath();
+      ctx.moveTo(ch.ax, ch.ay);
+      ctx.lineTo(ch.bx, ch.by);
+      if (isKiller) {
+        ctx.strokeStyle = 'rgba(255, 58, 108, 0.96)';
+        ctx.lineWidth = 5.5;
+      } else if (ch.slain) {
+        ctx.strokeStyle = 'rgba(255, 217, 90, 0.22)';
+        ctx.lineWidth = 1.5;
+      } else {
+        ctx.strokeStyle = 'rgba(255, 92, 138, 0.36)';
+        ctx.lineWidth = 2;
+      }
+      ctx.stroke();
     }
-    ctx.stroke();
   }
   ctx.restore();
 
@@ -1509,29 +1561,18 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
   // 7. 猩红鬼刃残魂 + 拦腰斩断飞散半壳
   for (const g of state.ghosts) {
     const isKiller = isDead && g.id === killerId;
-    if (!g.armed && g.chord) {
-      const warmupRatio = Math.min(1, g.age / GHOST_WARMUP_SEC);
+    if (g.armed && g.dashing && g.trail.length > 2) {
       ctx.save();
-      ctx.setLineDash([6, 8]);
-      ctx.strokeStyle = `rgba(255, 64, 112, ${0.25 + warmupRatio * 0.4})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(g.chord.ax, g.chord.ay);
-      ctx.lineTo(g.chord.bx, g.chord.by);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    if (g.trail.length > 1) {
-      ctx.save();
-      for (let i = 1; i < g.trail.length; i++) {
+      const startIdx = Math.max(1, g.trail.length - 6);
+      const span = g.trail.length - startIdx;
+      for (let i = startIdx; i < g.trail.length; i++) {
         const a = g.trail[i - 1];
         const b = g.trail[i];
-        const frac = i / g.trail.length;
-        ctx.strokeStyle = g.armed
-          ? `rgba(255, 48, 102, ${frac * (g.dashing ? 0.82 : 0.36)})`
-          : `rgba(255, 110, 148, ${frac * 0.25})`;
-        ctx.lineWidth = (g.dashing ? GHOST_RADIUS * 1.5 : GHOST_RADIUS * 0.88) * frac;
+        if (!a.dashing || !b.dashing) continue;
+        if (Math.hypot(b.x - a.x, b.y - a.y) < 3) continue;
+        const frac = (i - startIdx + 1) / span;
+        ctx.strokeStyle = `rgba(255, 62, 108, ${frac * frac * 0.42})`;
+        ctx.lineWidth = GHOST_RADIUS * 0.52 * frac * frac;
         ctx.lineCap = 'round';
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
@@ -1544,6 +1585,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     drawRedDemonGhost(ctx, g, state.elapsed, isKiller, isOverdrive, isDead, focusAmt);
   }
 
+  const sprites = getSpriteBank();
   for (const sg of fx.slicedGhosts) {
     const k = sg.age / sg.dur;
     ctx.save();
@@ -1625,7 +1667,7 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.restore();
   }
 
-  drawPlayerBlade(ctx, p.x, p.y, playerHeading, p.mode === 'dash', isOverdrive, fx.squashAmt, fx.squashAngle);
+  drawPlayerBlade(ctx, p.x, p.y, playerHeading, p.mode === 'dash', isOverdrive, fx.squashAmt, fx.squashAngle, state.elapsed);
 
   // 9. 竞技场外框 + RGB 色散 + 子弹时间刻度环 + 3 格剑气外弧 + 撞壁弧光
   if (fx.chromatic > 0.04) {
@@ -1750,6 +1792,24 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.restore();
   }
 
+  // 10.2 TsubuNova 16 帧透明 PNG 序列帧爆发（加色混合，3D 体积烈焰 + 余烬一刀斩 + 闪光波纹）
+  if (fx.flipbooks && fx.flipbooks.length > 0) {
+    for (const fb of fx.flipbooks) {
+      const entry = sprites[fb.kind];
+      if (!entry || !entry.ready) continue;
+      const k = Math.max(0, Math.min(0.9999, fb.age / fb.dur));
+      const cell = getFlipbookCell(entry.spec, k);
+      const fade = k > 0.78 ? Math.max(0, 1 - (k - 0.78) / 0.22) : 1;
+      ctx.save();
+      if (fb.additive) ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = fade * fb.alpha;
+      ctx.translate(fb.x, fb.y);
+      ctx.rotate(fb.angle);
+      ctx.drawImage(entry.img, cell.sx, cell.sy, cell.sw, cell.sh, -fb.size * 0.5, -fb.size * 0.5, fb.size, fb.size);
+      ctx.restore();
+    }
+  }
+
   if (isDead && state.deathInfo) {
     const d = state.deathInfo;
     const pulse = 1 + Math.sin(fx.deathAge * 7) * 0.15;
@@ -1806,12 +1866,11 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     ctx.restore();
   }
 
-  // 详情页顶部模式胶囊
-  drawDetailModeBar(ctx, layout, state, archive);
-
   // 11. 顶部 HUD：「壹-贰-叁」三回合生死印 + 极简挑衅标语 + 3 颗大金珠能量槽（零括号说明书！）
   const maxBannerW = Math.max(260, layout.w - 36);
   if (!isDead) {
+    // 详情页顶部模式胶囊
+    drawDetailModeBar(ctx, layout, state, archive);
     const rounds = state.collectedCount;
     const taunt = state.isOpeningHook
       ? '开局必杀！点一下斩爆全屏！'
@@ -1923,80 +1982,9 @@ export function renderGame(ctx, state, fx, layout, opts = {}) {
     }
     ctx.restore();
   } else if (state.deathInfo) {
-    // 12. 死亡定格漫画斩页（可晒段位战报）
-    const d = state.deathInfo;
-    const taunt = getDeathTaunt(d);
-    const slamS = mangaSlamScale(fx.deathAge, 2.35);
-    const slamJ = fx.deathAge < 0.22 ? 8 * (1 - fx.deathAge / 0.22) : 0;
-
-    const splitIdx = taunt.search(/[，。！？]/);
-    const hasTwoLines = splitIdx > 0 && splitIdx < taunt.length - 1;
-    if (hasTwoLines) {
-      const line1 = taunt.slice(0, splitIdx + 1);
-      const line2 = taunt.slice(splitIdx + 1);
-      drawMangaBannerText(ctx, line1, cx - 12, layout.hudTop + 44, {
-        size: 46,
-        color: '#ffffff',
-        accent: '#ff1f5a',
-        angle: -0.05,
-        scale: slamS,
-        jitter: slamJ,
-        withSlashBar: true,
-        maxWidth: maxBannerW,
-      });
-      drawMangaBannerText(ctx, line2, cx + 12, layout.hudTop + 112, {
-        size: 48,
-        color: '#ffe869',
-        accent: '#0d1020',
-        angle: 0.032,
-        scale: fx.deathAge > 0.06 ? mangaSlamScale(fx.deathAge - 0.06, 2.2) : 0.01,
-        jitter: slamJ,
-        withSlashBar: true,
-        maxWidth: maxBannerW,
-      });
-    } else {
-      drawMangaBannerText(ctx, taunt, cx, layout.hudTop + 76, {
-        size: 50,
-        color: '#ffffff',
-        accent: '#ff1f5a',
-        angle: -0.045,
-        scale: slamS,
-        jitter: slamJ,
-        withSlashBar: true,
-        maxWidth: maxBannerW,
-      });
-    }
-
-    ctx.save();
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    ctx.font = `900 25px ${FONT}`;
-    ctx.fillStyle = '#ffe878';
-    ctx.fillText(getRankBadge(d.totalGhosts), cx, layout.hudTop + 168);
-
-    ctx.font = `700 21px ${FONT}`;
-    ctx.fillStyle = '#f2f7ff';
-    const recordLabel = d.mode === 'daily' ? `今日最高 ${archive ? archive.dailyBestRounds : bestRounds} 回` : `历史最高 ${bestRounds} 回`;
-    ctx.fillText(
-      `得分 ${d.score}  ·  斩鬼 ${d.slayCount || 0}  ·  擦弹 ${d.grazeCount}  ·  ${recordLabel}`,
-      cx,
-      layout.hudTop + 204
-    );
-
-    if (fx.deathAge >= 0.35) {
-      const btnAge = fx.deathAge - 0.35;
-      const pulse = 1 + 0.04 * Math.sin(btnAge * 6.5);
-      drawMangaBannerText(ctx, getRestartLabel(d.totalGhosts), cx, layout.slamY, {
-        size: 40,
-        color: '#ffffff',
-        accent: '#ff235d',
-        angle: -0.025,
-        scale: mangaSlamScale(btnAge, 1.6) * pulse,
-        withSlashBar: true,
-        maxWidth: Math.min(460, maxBannerW),
-      });
-    }
-    ctx.restore();
+    // 12. 居中暗黑赛博结算面板（与 WebGL2 HUD 层完全一致）
+    drawGameOverModal(ctx, layout, state, fx, bestRounds, archive, DESIGN_W, DESIGN_H);
+    drawDetailModeBar(ctx, layout, state, archive);
   }
 
   // 12.5 飞行充能流光珠（屏幕级坐标，从金玉/红鬼爆点划弧砸进顶部 3 颗大金珠！）

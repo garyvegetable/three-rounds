@@ -61,7 +61,7 @@ export function createDetailScene(shared) {
     }
 
     if (state.phase === 'gameover') {
-      if (fx.deathAge >= 0.35) {
+      if (fx.deathAge >= 0.65) {
         startMode(state.mode, false);
       }
       return;

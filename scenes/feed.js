@@ -25,7 +25,7 @@ export function createFeedScene(shared) {
     const { state, fx } = shared;
 
     if (state.phase === 'gameover') {
-      if (fx.deathAge >= 0.35) {
+      if (fx.deathAge >= 0.65) {
         restart();
         playSfx('wall', 0.65);
       }

@@ -12,7 +12,7 @@ import {
   spawnSlashTear,
   spawnDimensionSlashes,
   spawnImpactFrame,
-  spawnSlicedGhost,
+  spawnFlipbook,
   spawnGrazeArc,
   addDirectionalKick,
   triggerZoomPunch,
@@ -87,6 +87,20 @@ export function consumeGameEvents(shared, events, layout) {
     if (ev.type === 'collect') {
       spawnParticles(fx, ev.x, ev.y, ev.bullseye ? '#fff6bd' : '#ffd95a', ev.bullseye ? 32 : 20, ev.bullseye ? 420 : 320, 6.2);
       spawnRing(fx, ev.x, ev.y, ev.bullseye ? '#ffffff' : '#ffe47a', ev.bullseye ? 136 : 96, 0.38, ev.bullseye ? 6 : 4.5);
+      spawnFlipbook(fx, 'slashHit', ev.x, ev.y, {
+        size: ev.bullseye ? 176 : 134,
+        angle: dashAngle - 0.55,
+        dur: 0.30,
+        tint: ev.bullseye ? '#fff4b8' : '#ffd866',
+      });
+      if (ev.bullseye) {
+        spawnFlipbook(fx, 'flashBurst', ev.x, ev.y, {
+          size: 168,
+          angle: Math.random() * Math.PI * 2,
+          dur: 0.38,
+          tint: '#fff6c4',
+        });
+      }
 
       // 发射因果飞行金珠砸向顶部 3 颗大金珠槽！
       if (ev.chargeGain > 0 && layout && layout.gemPositions) {
@@ -152,6 +166,12 @@ export function consumeGameEvents(shared, events, layout) {
         });
       }
     } else if (ev.type === 'overdrive_ready') {
+      spawnFlipbook(fx, 'flashBurst', p.x, p.y, {
+        size: 210,
+        angle: Math.random() * Math.PI * 2,
+        dur: 0.44,
+        tint: '#ffe066',
+      });
       triggerZoomPunch(fx, 0.07);
       triggerChromatic(fx, 0.8);
       triggerHalftone(fx, 0.78, '#ffd23f');
@@ -173,8 +193,22 @@ export function consumeGameEvents(shared, events, layout) {
       vibrate('medium');
     } else if (ev.type === 'slay') {
       if (ev.fullClear) continue;
-      spawnSlicedGhost(fx, ev.x, ev.y, dashAngle, '#ff235d');
-      spawnParticles(fx, ev.x, ev.y, '#ffd95a', 26, 420, 6.4);
+      spawnFlipbook(fx, 'flameBurst', ev.x, ev.y, {
+        size: 212,
+        angle: Math.random() * Math.PI * 2,
+        dur: 0.52,
+        tint: '#ff6e42',
+      });
+      spawnFlipbook(fx, 'slashHit', ev.x, ev.y, {
+        size: 174,
+        angle: dashAngle - 0.5,
+        dur: 0.30,
+        tint: '#ffe680',
+      });
+      // 沿刀锋法向双侧飙射炽金与猩红流光火花（替代硬半圆壳）
+      spawnDirectionalSparks(fx, ev.x, ev.y, dashAngle + Math.PI * 0.5, '#ffd95a', 10, 420, 0.55);
+      spawnDirectionalSparks(fx, ev.x, ev.y, dashAngle - Math.PI * 0.5, '#ff3a6c', 10, 420, 0.55);
+      spawnParticles(fx, ev.x, ev.y, '#ffd95a', 16, 380, 5.4);
       spawnMangaSlam(fx, {
         text: getSlayFloater(ev.streak, ev.bonus),
         x: cx,
@@ -208,13 +242,33 @@ export function consumeGameEvents(shared, events, layout) {
       spawnRing(fx, ev.x, ev.y, '#ffffff', 560, 0.52, 12);
       spawnRing(fx, ev.x, ev.y, '#ffd23f', 480, 0.44, 8);
       spawnRing(fx, ev.x, ev.y, '#ff2d68', 360, 0.36, 5);
+      spawnFlipbook(fx, 'flashBurst', ev.x, ev.y, {
+        size: 380,
+        angle: Math.random() * Math.PI * 2,
+        dur: 0.52,
+        tint: '#fff1a6',
+      });
 
       for (let i = 0; i < targets.length; i++) {
         const t = targets[i];
         const cutA = Math.hypot(t.x - ev.x, t.y - ev.y) > 8 ? Math.atan2(t.y - ev.y, t.x - ev.x) : dashAngle;
-        spawnSlicedGhost(fx, t.x, t.y, cutA, '#ff235d');
-        spawnParticles(fx, t.x, t.y, '#ffd95a', 18, 440, 6.8);
-        spawnParticles(fx, t.x, t.y, '#ff2d66', 14, 360, 6.0);
+        // 3D 体积扇形刀光 + 3D 体积爆炎 + 沿刀路双侧高能火星（彻底告别几何硬块）
+        spawnFlipbook(fx, 'slashHit', t.x, t.y, {
+          size: 176 + (i % 2) * 20,
+          angle: cutA - 0.55 + (i % 2 === 0 ? 0 : Math.PI),
+          dur: 0.34,
+          alpha: 0.94,
+          tint: i % 2 === 0 ? '#ffe880' : '#ff6b8a',
+        });
+        spawnFlipbook(fx, 'flameBurst', t.x, t.y, {
+          size: 238 + (i % 3) * 24,
+          angle: Math.random() * Math.PI * 2,
+          dur: 0.65,
+          tint: i % 2 === 0 ? '#ff6438' : '#ffb84d',
+        });
+        spawnDirectionalSparks(fx, t.x, t.y, cutA + Math.PI * 0.5, '#ffd95a', 8, 460, 0.5);
+        spawnDirectionalSparks(fx, t.x, t.y, cutA - Math.PI * 0.5, '#ff3a6c', 8, 460, 0.5);
+        spawnParticles(fx, t.x, t.y, '#ffd95a', 10, 400, 5.5);
         spawnRing(fx, t.x, t.y, '#fff5b0', 110, 0.36, 5);
       }
 
@@ -266,6 +320,13 @@ export function consumeGameEvents(shared, events, layout) {
       playSfx('wall', 0.58);
     } else if (ev.type === 'ghost_spawn') {
       spawnRing(fx, ev.x, ev.y, '#ff4678', 68, 0.42, 3.8);
+      spawnFlipbook(fx, 'flashBurst', ev.x, ev.y, {
+        size: 118,
+        angle: Math.random() * Math.PI * 2,
+        dur: 0.36,
+        alpha: 0.85,
+        tint: '#ff4274',
+      });
       if (state.collectedCount === 3 || state.collectedCount === 6 || state.collectedCount === 10) {
         triggerSpeedlines(fx, 0.85, '#ff3a6c');
         triggerChromatic(fx, 0.55);
@@ -322,6 +383,12 @@ export function consumeGameEvents(shared, events, layout) {
       spawnParticles(fx, ev.x, ev.y, '#ff2662', 44, 520, 7.2);
       spawnParticles(fx, ev.x, ev.y, '#ffffff', 22, 380, 5.5);
       spawnRing(fx, ev.x, ev.y, '#ff3a6c', 195, 0.6, 7.5);
+      spawnFlipbook(fx, 'flameBurst', ev.x, ev.y, {
+        size: 260,
+        angle: Math.random() * Math.PI * 2,
+        dur: 0.62,
+        tint: '#ff3660',
+      });
       triggerSpeedlines(fx, 1.3, '#ff235d');
       triggerChromatic(fx, 1.0);
       triggerZoomPunch(fx, 0.11);

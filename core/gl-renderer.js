@@ -18,6 +18,7 @@ import {
 } from './engine.js';
 import { DESIGN_W, DESIGN_H, getHeatTier } from './renderer.js';
 import { createHudLayer, createKanjiAtlas } from './hud-layer.js';
+import { getSpriteBank, getFlipbookCell, getGhostSpinAngle, SPRITE_KEYS } from './sprite-atlas.js';
 
 const BPM_PERIOD = 60 / 128;
 export const MAX_INSTANCES = 1024;
@@ -532,24 +533,23 @@ void main() {
   }
 
   if (kind < 1.5) {
-    // ===== kind 1: 居合白刃/炽金刀灵（带墨黑描边 + 剑脊高光 + 解析光晕）=====
+    // ===== kind 1: 纯粹 HDR 液态流光刀气（无硬黑描边，纯白极锋剑芒 + 青蓝/炽金解析光晕）=====
     vec2 p = vLocal / max(vHalfSize, vec2(1.0));
-    float dBody = sdPolygon4(p, vec2(0.84, 0.0), vec2(-0.17, -0.47), vec2(-0.52, 0.0), vec2(-0.17, 0.47));
-    float dRidge = sdPolygon4(p, vec2(0.55, 0.0), vec2(-0.12, -0.15), vec2(-0.30, 0.0), vec2(-0.12, 0.15));
+    float dBody = sdPolygon4(p, vec2(0.92, 0.0), vec2(-0.14, -0.44), vec2(-0.56, 0.0), vec2(-0.14, 0.44));
+    float dRidge = sdPolygon4(p, vec2(0.72, 0.0), vec2(-0.10, -0.18), vec2(-0.38, 0.0), vec2(-0.10, 0.18));
     float dPx = dBody * min(vHalfSize.x, vHalfSize.y);
     float dRidgePx = dRidge * min(vHalfSize.x, vHalfSize.y);
 
-    float glow = vCore.w > 0.1 ? exp(-max(dPx, 0.0) / max(vCore.w, 1.0)) * 0.58 : 0.0;
-    float strokeM = 1.0 - smoothstep(2.0 - aa, 2.0 + aa, dPx);
-    float fillM = 1.0 - smoothstep(-0.3 - aa, -0.3 + aa, dPx);
-    float ridgeM = 1.0 - smoothstep(-aa, aa, dRidgePx);
+    float glow = vCore.w > 0.1 ? exp(-max(dPx, 0.0) / max(vCore.w, 1.0)) * 0.72 : 0.0;
+    float fillM = 1.0 - smoothstep(-aa, aa * 1.4, dPx);
+    float ridgeM = 1.0 - smoothstep(-aa, aa * 1.2, dRidgePx);
 
-    vec3 bodyCol = mix(vec3(0.02, 0.024, 0.047), vCore.rgb, fillM);
-    bodyCol = mix(bodyCol, vColor.rgb, ridgeM * 0.65);
+    vec3 bodyCol = mix(vColor.rgb, vCore.rgb, fillM * 0.85);
+    bodyCol = mix(bodyCol, vec3(1.0), ridgeM * 0.92);
 
-    alpha = clamp(max(strokeM, glow), 0.0, 1.0) * vColor.a;
+    alpha = clamp(max(fillM, glow), 0.0, 1.0) * vColor.a;
     if (alpha < 0.004) discard;
-    col = mix(vColor.rgb, bodyCol, strokeM);
+    col = mix(vColor.rgb, bodyCol, fillM) + vColor.rgb * glow * 0.42;
     fragColor = vec4(col, alpha);
     return;
   }
@@ -719,7 +719,7 @@ void main() {
     float dHalf = side < 0.0 ? vLocal.y : -vLocal.y;
     float dShell = max(dCircle, dHalf);
     float shellM = 1.0 - smoothstep(-aa, aa, dShell);
-    float cutLine = 1.0 - smoothstep(1.8 - aa, 1.8 + aa, abs(vLocal.y)) * step(abs(vLocal.x), rad);
+    float cutLine = (1.0 - smoothstep(1.8 - aa, 1.8 + aa, abs(vLocal.y))) * step(abs(vLocal.x), rad);
     alpha = max(shellM, cutLine) * vColor.a;
     if (alpha < 0.004) discard;
     col = mix(vColor.rgb, vec3(1.0, 0.976, 0.839), cutLine);
@@ -768,6 +768,49 @@ void main() {
   float a = c.a * vAlpha;
   if (a < 0.004) discard;
   fragColor = vec4(c.rgb, a);
+}
+`;
+
+// ---------- Pass 2.5 Shader：2.0 赛博和风实体贴图 + TsubuNova 16 帧序列帧合成 ----------
+const SPRITE_VERT_SRC = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;   // 设计坐标
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aTint;  // (r, g, b, alpha)
+
+uniform vec2 uCanvasSize;
+uniform vec3 uDesignTransform;
+
+out vec2 vUv;
+out vec4 vTint;
+
+void main() {
+  vUv = aUv;
+  vTint = aTint;
+  vec2 px = aPos * uDesignTransform.x + uDesignTransform.yz;
+  vec2 ndc = vec2(
+    (px.x / uCanvasSize.x) * 2.0 - 1.0,
+    1.0 - (px.y / uCanvasSize.y) * 2.0
+  );
+  gl_Position = vec4(ndc, 0.0, 1.0);
+}
+`;
+
+const SPRITE_FRAG_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+in vec4 vTint;
+out vec4 fragColor;
+
+uniform sampler2D uTex;
+
+void main() {
+  vec4 c = texture(uTex, vUv);
+  float a = c.a * vTint.a;
+  if (a < 0.004) discard;
+  fragColor = vec4(c.rgb * vTint.rgb, a);
 }
 `;
 
@@ -830,20 +873,19 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
     pushInst(e.x, e.y, e.size * 0.9, e.size * 1.9, 5, 0, 0, 0, c[0], c[1], c[2], alpha, 1, 1, 1, 3.5);
   }
 
-  // 2. 历史切弦星图
+  // 2. 历史切弦星图（战斗中保持擂台纯黑纯净无残留红线，仅死亡定格高亮致命轨迹供复盘）
   const killerId = state.deathInfo ? state.deathInfo.killerId : -1;
-  for (let i = 0; i < state.chordsHistory.length; i++) {
-    const ch = state.chordsHistory[i];
-    if (ch.slain && !isDead) continue;
-    const isKiller = isDead && ch.id === killerId;
-    if (isKiller) {
-      pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 3.0 * s, 0.45, 1.0, 0.227, 0.424, 0.96, 1, 0.85, 0.9, 8 * s);
-    } else if (ch.slain) {
-      pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 0.9 * s, 0, 1.0, 0.85, 0.35, 0.22, 1, 0.85, 0.35, 0);
-    } else if (isDead) {
-      pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 1.2 * s, 0, 1.0, 0.36, 0.54, 0.36, 1, 0.36, 0.54, 0);
-    } else {
-      pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 0.9 * s, 0, 1.0, 0.3, 0.49, 0.16, 1, 0.3, 0.49, 0);
+  if (isDead) {
+    for (let i = 0; i < state.chordsHistory.length; i++) {
+      const ch = state.chordsHistory[i];
+      const isKiller = ch.id === killerId;
+      if (isKiller) {
+        pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 3.0 * s, 0.45, 1.0, 0.227, 0.424, 0.96, 1, 0.85, 0.9, 8 * s);
+      } else if (ch.slain) {
+        pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 0.9 * s, 0, 1.0, 0.85, 0.35, 0.22, 1, 0.85, 0.35, 0);
+      } else {
+        pushInst(ax(ch.ax), ay(ch.ay), ax(ch.bx), ay(ch.by), 0, 0, 1.2 * s, 0, 1.0, 0.36, 0.54, 0.36, 1, 0.36, 0.54, 0);
+      }
     }
   }
 
@@ -916,7 +958,8 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
     pushInst(ax(tr.x), ay(tr.y), rr + 1.8 * s, rr + 1.8 * s, 4, 0, rr, 0, 0.51, 0.94, 1.0, (1 - k) * 0.72, 1, 1, 1, 4 * s);
   }
 
-  // 7. 裂纹封印金玉 + 脉冲波环
+  // 7. 炽金日冕圣火光核 + 脉冲波环
+  const energyMode = Boolean(opts.energyMode);
   if (!isDead) {
     const tgt = state.target;
     const wave = (state.elapsed * 1.5) % 1;
@@ -926,45 +969,69 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
     const pulse = 1 + Math.sin(tgt.pulse) * 0.11;
     const gemR = TARGET_RADIUS * pulse * s;
     const lockState = targetBullseye ? 2 : targetLocked ? 1 : 0;
-    const boxR = gemR + (lockState === 2 ? 22 * s : 16 * s);
-    const gemCol = targetBullseye ? [1.0, 0.976, 0.769] : [1.0, 0.835, 0.31];
-    pushInst(ax(tgt.x), ay(tgt.y), boxR, boxR, 3, state.elapsed * 2.1, gemR, lockState, gemCol[0], gemCol[1], gemCol[2], 1.0, 1, 1, 1, 11 * s);
+    const gemCol = targetBullseye ? [1.0, 0.98, 0.82] : [1.0, 0.84, 0.30];
+    if (energyMode) {
+      // 纯光焰模式：高曝白金星芒内核 + 宽解析金辉（外焰由 Pass 2.5a 双层 TsubuNova 3D 火轮驱动）
+      const tx = ax(tgt.x);
+      const ty = ay(tgt.y);
+      pushInst(tx, ty, gemR * 0.68, gemR * 0.68, 5, 0, 1, 0, gemCol[0], gemCol[1], gemCol[2], 0.96, 1, 1, 0.96, (targetBullseye ? 22 : 16) * s);
+      // 柔和旋转四角星芒晶核
+      const starA = state.elapsed * 1.6;
+      const starLen = gemR * (targetBullseye ? 1.45 : 1.05);
+      const starWid = gemR * 0.24;
+      pushInst(tx, ty, starLen, starWid, 5, starA, 0, 0, 1.0, 0.92, 0.55, 0.92, 1, 1, 1, 6 * s);
+      pushInst(tx, ty, starLen, starWid, 5, starA + Math.PI * 0.5, 0, 0, 1.0, 0.92, 0.55, 0.92, 1, 1, 1, 6 * s);
+    } else {
+      const boxR = gemR + (lockState === 2 ? 22 * s : 16 * s);
+      pushInst(ax(tgt.x), ay(tgt.y), boxR, boxR, 3, state.elapsed * 2.1, gemR, lockState, gemCol[0], gemCol[1], gemCol[2], 1.0, 1, 1, 1, 11 * s);
+    }
   }
 
-  // 8. 猩红四棘竖瞳红鬼（含拖尾 + 预警路径 + 斩杀金锁）
+  // 8. 猩红狂焰能量体（纯光焰无常驻红线；仅高速冲刺时留极细柔焰流光，低速/静止零硬棒）
   for (let i = 0; i < state.ghosts.length; i++) {
     const g = state.ghosts[i];
     const isKiller = isDead && g.id === killerId;
     const warmupRatio = Math.min(1, g.age / GHOST_WARMUP_SEC);
     const gAlpha = g.armed ? 1 : 0.36 + warmupRatio * 0.45;
 
-    if (!g.armed && g.chord) {
-      pushInst(ax(g.chord.ax), ay(g.chord.ay), ax(g.chord.bx), ay(g.chord.by), 0, 0, 1.1 * s, 0, 1.0, 0.25, 0.44, 0.25 + warmupRatio * 0.4, 1, 0.4, 0.55, 2 * s);
-    }
-
-    // 拖尾采样步长=2，既顺滑又减半实例
-    if (g.trail.length > 1) {
-      const step = g.trail.length > 10 ? 2 : 1;
-      for (let t = step; t < g.trail.length; t += step) {
-        const aPt = g.trail[t - step];
+    if (g.armed && g.dashing && g.trail.length > 2) {
+      const startIdx = Math.max(1, g.trail.length - 6);
+      const span = g.trail.length - startIdx;
+      for (let t = startIdx; t < g.trail.length; t++) {
+        const aPt = g.trail[t - 1];
         const bPt = g.trail[t];
-        const frac = t / g.trail.length;
-        const hw = (g.dashing ? GHOST_RADIUS * 0.74 : GHOST_RADIUS * 0.44) * frac * s;
-        const ta = g.armed ? frac * (g.dashing ? 0.78 : 0.36) : frac * 0.25;
-        pushInst(ax(aPt.x), ay(aPt.y), ax(bPt.x), ay(bPt.y), 0, 0, hw, 0, 1.0, 0.19, 0.4, ta, 1, 0.4, 0.55, (g.dashing ? 4.5 : 2) * s);
+        if (!aPt.dashing || !bPt.dashing) continue;
+        if (Math.hypot(bPt.x - aPt.x, bPt.y - aPt.y) < 3) continue;
+        const frac = (t - startIdx + 1) / span;
+        const hw = GHOST_RADIUS * 0.28 * frac * frac * s;
+        const ta = frac * frac * 0.42;
+        pushInst(ax(aPt.x), ay(aPt.y), ax(bPt.x), ay(bPt.y), 0, 0, hw, 0.25, 1.0, 0.24, 0.38, ta, 1.0, 0.72, 0.56, 5.5 * s);
       }
     }
 
     const r = (isKiller ? GHOST_RADIUS + 4 : GHOST_RADIUS + 1) * s;
-    const rot = g.age * (g.dashing ? 8.5 : 3.2) + g.id * 1.3;
-    const flags =
-      (isOverdrive && !isDead ? 1 : 0) +
-      (!isOverdrive && g.armed && focusAmt > 0.22 && !isDead ? 2 : 0) +
-      (isKiller ? 4 : 0);
-    const bodyCol = isKiller ? [1, 0.06, 0.3] : g.dashing ? [1, 0.165, 0.384] : [0.84, 0.11, 0.32];
-    const eyeCol = isKiller ? [1, 1, 1] : [1, 0.8, 0.85];
-    const boxHalf = r * 1.6 + 13 * s;
-    pushInst(ax(g.x), ay(g.y), boxHalf, boxHalf, 2, rot, r, flags, bodyCol[0], bodyCol[1], bodyCol[2], gAlpha, eyeCol[0], eyeCol[1], eyeCol[2], (isKiller ? 14 : 9) * s);
+    const bodyCol = isKiller ? [1, 0.14, 0.34] : g.dashing ? [1, 0.18, 0.32] : [0.92, 0.12, 0.28];
+    if (energyMode) {
+      // 纯光焰模式：高曝白红熔核 + 高速旋转血色十字芒（外焰由 Pass 2.5a 双层 TsubuNova 3D 旋转火轮驱动）
+      const gx = ax(g.x);
+      const gy = ay(g.y);
+      const spin = getGhostSpinAngle(g, isDead);
+      const coreR = r * (g.dashing ? 0.64 : 0.54);
+      pushInst(gx, gy, coreR, coreR, 5, 0, 1, 0, bodyCol[0], bodyCol[1], bodyCol[2], gAlpha * 0.96, 1.0, 0.86, 0.82, (isKiller ? 22 : g.dashing ? 18 : 13) * s);
+      const flareLen = r * (g.dashing ? 1.48 : 1.08);
+      const flareWid = r * (g.dashing ? 0.22 : 0.18);
+      pushInst(gx, gy, flareLen, flareWid, 5, spin, 0, 0, 1.0, 0.26, 0.42, gAlpha * 0.88, 1.0, 0.9, 0.86, 5 * s);
+      pushInst(gx, gy, flareLen, flareWid, 5, spin + Math.PI * 0.5, 0, 0, 1.0, 0.26, 0.42, gAlpha * 0.88, 1.0, 0.9, 0.86, 5 * s);
+    } else {
+      const rot = g.age * (g.dashing ? 8.5 : 3.2) + g.id * 1.3;
+      const flags =
+        (isOverdrive && !isDead ? 1 : 0) +
+        (!isOverdrive && g.armed && focusAmt > 0.22 && !isDead ? 2 : 0) +
+        (isKiller ? 4 : 0);
+      const eyeCol = isKiller ? [1, 1, 1] : [1, 0.8, 0.85];
+      const boxHalf = r * 1.6 + 13 * s;
+      pushInst(ax(g.x), ay(g.y), boxHalf, boxHalf, 2, rot, r, flags, bodyCol[0], bodyCol[1], bodyCol[2], gAlpha, eyeCol[0], eyeCol[1], eyeCol[2], (isKiller ? 14 : 9) * s);
+    }
 
     if (!g.armed) {
       const wr = r + (1 - warmupRatio) * 22 * s;
@@ -972,13 +1039,13 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
     }
   }
 
-  // 8.5 拦腰斩断飞散的红鬼半壳
+  // 8.5 拦腰斩断飞散的猩红焰核残片
   for (let i = 0; i < fx.slicedGhosts.length; i++) {
     const sg = fx.slicedGhosts[i];
     const k = sg.age / sg.dur;
     const c = parseHexRgb(sg.color);
     const sr = sg.r * s;
-    pushInst(ax(sg.x), ay(sg.y), sr + 2 * s, sr + 2 * s, 6, sg.angle, sr, sg.side, c[0], c[1], c[2], Math.max(0, 1 - k * k), 1, 0.98, 0.84, 4 * s);
+    pushInst(ax(sg.x), ay(sg.y), sr + 2 * s, sr + 2 * s, 6, sg.angle, sr, sg.side, c[0], c[1], c[2], Math.max(0, 1 - k * k), 1, 0.98, 0.84, 8 * s);
   }
 
   // 9. 擦弹高压锯齿闪电弧
@@ -1029,21 +1096,21 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
   }
 
   {
-    const baseR = (isOverdrive ? PLAYER_RADIUS + 4 : PLAYER_RADIUS + 2) * s * 1.65;
+    const baseR = (isOverdrive ? PLAYER_RADIUS + 4 : PLAYER_RADIUS + 2) * s * 1.82;
     let hx = baseR;
     let hy = baseR;
     let rot = playerHeading;
     if (p.mode === 'dash') {
-      hx = baseR * 2.25;
-      hy = baseR * 0.68;
+      hx = baseR * 2.35;
+      hy = baseR * 0.64;
     } else if (fx.squashAmt > 0.01) {
       rot = fx.squashAngle;
-      hx = baseR * (1 - fx.squashAmt * 0.38);
-      hy = baseR * (1 + fx.squashAmt * 0.42);
+      hx = baseR * (1 - fx.squashAmt * 0.36);
+      hy = baseR * (1 + fx.squashAmt * 0.4);
     }
-    const glowCol = isOverdrive ? [1.0, 0.78, 0.18] : [0.35, 0.93, 1.0];
-    const bladeCol = isOverdrive ? [1.0, 0.91, 0.47] : [1.0, 1.0, 1.0];
-    pushInst(ax(p.x), ay(p.y), hx, hy, 1, rot, 0, 0, glowCol[0], glowCol[1], glowCol[2], 1.0, bladeCol[0], bladeCol[1], bladeCol[2], (isOverdrive ? 15 : 11) * s);
+    const glowCol = isOverdrive ? [1.0, 0.78, 0.18] : [0.28, 0.92, 1.0];
+    const bladeCol = isOverdrive ? [1.0, 0.95, 0.65] : [1.0, 1.0, 1.0];
+    pushInst(ax(p.x), ay(p.y), hx, hy, 1, rot, 0, 0, glowCol[0], glowCol[1], glowCol[2], 1.0, bladeCol[0], bladeCol[1], bladeCol[2], (isOverdrive ? 18 : 13) * s);
   }
 
   // 11. 冲击波圆环 + 死亡锁焦点
@@ -1090,7 +1157,7 @@ export function packSceneInstances(buf, state, fx, layout, opts = {}) {
     pushInst(ox, oy, r, r, 5, 0, 1, 0, 1.0, 0.82, 0.24, 1.0, 1.0, 0.98, 0.78, 12);
   }
 
-  return { count, acx, acy, arenaScale, focusAmt, zoomFactor };
+  return { count, acx, acy, arenaScale, focusAmt, zoomFactor, targetLocked, targetBullseye, playerHeading };
 }
 
 // ---------- WebGL2 工具函数 ----------
@@ -1148,20 +1215,26 @@ export function createGlRenderer(canvas) {
 
   const hudLayer = createHudLayer();
   const kanjiAtlas = createKanjiAtlas();
+  const spriteBank = getSpriteBank();
   const instanceData = new Float32Array(MAX_INSTANCES * INSTANCE_STRIDE);
+  const overlayData = new Float32Array(128 * INSTANCE_STRIDE); // 贴图上层的锁定准星与切口高光
   const wallFlashData = new Float32Array(16); // 4 x vec4
-  const texQuadData = new Float32Array(6 * 5 * 8); // 最多 8 个纹理 Quad（每顶点 x,y,u,v,alpha）
+  const texQuadData = new Float32Array(6 * 5 * 8); // 最多 8 个 HUD/印章 Quad（每顶点 x,y,u,v,alpha）
+  const MAX_SPRITE_QUADS = 128;
+  const spriteQuadData = new Float32Array(6 * 8 * MAX_SPRITE_QUADS); // 每顶点 x,y,u,v,r,g,b,a
 
   let contextLost = false;
   let res = null;
   let lastDrawCalls = 0;
   let lastInstanceCount = 0;
   let lastHudUploaded = false;
+  let lastSpritesLoaded = 0;
 
   function initResources() {
     const bgProg = linkProgram(gl, BG_VERT_SRC, BG_FRAG_SRC);
     const instProg = linkProgram(gl, INST_VERT_SRC, INST_FRAG_SRC);
     const texProg = linkProgram(gl, TEX_VERT_SRC, TEX_FRAG_SRC);
+    const spriteProg = linkProgram(gl, SPRITE_VERT_SRC, SPRITE_FRAG_SRC);
 
     // Pass 1 VAO（空 VAO，使用 gl_VertexID 全屏大三角形）
     const bgVao = gl.createVertexArray();
@@ -1187,6 +1260,19 @@ export function createGlRenderer(canvas) {
       gl.vertexAttribDivisor(loc, 1);
     }
 
+    // Pass 2.5 VAO（实体贴图 + 16 帧序列帧合成，每顶点 8 floats = 32 bytes）
+    const spriteVao = gl.createVertexArray();
+    gl.bindVertexArray(spriteVao);
+    const spriteVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, spriteQuadData.byteLength, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 8);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+
     // Pass 3 VAO（HUD + 拟声词印章纹理 Quad）
     const texVao = gl.createVertexArray();
     gl.bindVertexArray(texVao);
@@ -1202,12 +1288,22 @@ export function createGlRenderer(canvas) {
 
     gl.bindVertexArray(null);
 
-    // 纹理：脏检查 HUD + 启动一次性上传的印章图集
+    // 纹理：脏检查 HUD + 启动一次性上传的印章图集 + 2.0 实体与序列帧贴图槽
     const hudTex = createLinearTexture(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hudLayer.canvas);
 
     const kanjiTex = createLinearTexture(gl);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, kanjiAtlas.canvas);
+
+    const spriteTexMap = {};
+    const spriteUploadedVer = {};
+    const emptyPixel = new Uint8Array([0, 0, 0, 0]);
+    for (const key of SPRITE_KEYS) {
+      const tex = createLinearTexture(gl);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, emptyPixel);
+      spriteTexMap[key] = tex;
+      spriteUploadedVer[key] = 0;
+    }
 
     const bgLoc = {};
     for (const name of [
@@ -1259,27 +1355,54 @@ export function createGlRenderer(canvas) {
       uTex: gl.getUniformLocation(texProg, 'uTex'),
     };
 
+    const spriteLoc = {
+      uCanvasSize: gl.getUniformLocation(spriteProg, 'uCanvasSize'),
+      uDesignTransform: gl.getUniformLocation(spriteProg, 'uDesignTransform'),
+      uTex: gl.getUniformLocation(spriteProg, 'uTex'),
+    };
+
     hudLayer.invalidate();
 
     res = {
       bgProg,
       instProg,
       texProg,
+      spriteProg,
       bgVao,
       instVao,
       quadVbo,
       instVbo,
+      spriteVao,
+      spriteVbo,
       texVao,
       texVbo,
       hudTex,
       kanjiTex,
+      spriteTexMap,
+      spriteUploadedVer,
       bgLoc,
       instLoc,
       texLoc,
+      spriteLoc,
     };
   }
 
   initResources();
+
+  function syncSpriteTextures() {
+    let loaded = 0;
+    for (const key of SPRITE_KEYS) {
+      const entry = spriteBank[key];
+      if (!entry || !entry.ready || !entry.img) continue;
+      if (res.spriteUploadedVer[key] !== entry.version) {
+        gl.bindTexture(gl.TEXTURE_2D, res.spriteTexMap[key]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, entry.img);
+        res.spriteUploadedVer[key] = entry.version;
+      }
+      loaded += 1;
+    }
+    lastSpritesLoaded = loaded;
+  }
 
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
@@ -1317,8 +1440,48 @@ export function createGlRenderer(canvas) {
     return o;
   }
 
+  function writeSpriteQuad(out, offset, cx, cy, x0l, y0l, x1l, y1l, angle, u0, v0, u1, v1, r, g, b, a) {
+    if (offset + 48 > out.length) return offset;
+    const ca = Math.cos(angle);
+    const sa = Math.sin(angle);
+    const rx = (lx, ly) => cx + lx * ca - ly * sa;
+    const ry = (lx, ly) => cy + lx * sa + ly * ca;
+
+    const p0x = rx(x0l, y0l), p0y = ry(x0l, y0l);
+    const p1x = rx(x1l, y0l), p1y = ry(x1l, y0l);
+    const p2x = rx(x0l, y1l), p2y = ry(x0l, y1l);
+    const p3x = rx(x1l, y1l), p3y = ry(x1l, y1l);
+
+    let o = offset;
+    out[o++] = p0x; out[o++] = p0y; out[o++] = u0; out[o++] = v0; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+    out[o++] = p1x; out[o++] = p1y; out[o++] = u1; out[o++] = v0; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+    out[o++] = p2x; out[o++] = p2y; out[o++] = u0; out[o++] = v1; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+
+    out[o++] = p2x; out[o++] = p2y; out[o++] = u0; out[o++] = v1; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+    out[o++] = p1x; out[o++] = p1y; out[o++] = u1; out[o++] = v0; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+    out[o++] = p3x; out[o++] = p3y; out[o++] = u1; out[o++] = v1; out[o++] = r; out[o++] = g; out[o++] = b; out[o++] = a;
+    return o;
+  }
+
+  function flushSpriteBatch(tex, endOffset, additive) {
+    if (endOffset <= 0) return 0;
+    if (additive) {
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    } else {
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.bindBuffer(gl.ARRAY_BUFFER, res.spriteVbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteQuadData.subarray(0, endOffset));
+    gl.drawArrays(gl.TRIANGLES, 0, endOffset / 8);
+    return 1;
+  }
+
   function render(state, fx, layout, metrics, opts = {}) {
     if (contextLost || !res || !layout) return;
+
+    syncSpriteTextures();
+    const energyMode = Boolean(res.spriteUploadedVer.orbFire > 0);
 
     const { width, height, scale, ox, oy } = metrics;
     gl.viewport(0, 0, width, height);
@@ -1343,8 +1506,11 @@ export function createGlRenderer(canvas) {
           arenaScale: layout.arenaScale * (1 + fx.zoomPunch),
           focusAmt,
           zoomFactor: 1 + fx.zoomPunch,
+          targetLocked: false,
+          targetBullseye: false,
+          playerHeading: 0,
         }
-      : packSceneInstances(instanceData, state, fx, layout, opts);
+      : packSceneInstances(instanceData, state, fx, layout, { ...opts, energyMode });
 
     // ===== PASS 1：全屏背景 + 竞技场 SDF（1 Draw Call，1.0x Overdraw）=====
     gl.disable(gl.BLEND);
@@ -1444,7 +1610,212 @@ export function createGlRenderer(canvas) {
       drawCalls += 1;
     }
 
+    // ===== PASS 2.5a：纯光焰能量体（双层错相 TsubuNova 3D 体积旋转火轮，1 次加色合批！）=====
+    const s = packed.arenaScale;
+    const ax = (x) => packed.acx + x * s;
+    const ay = (y) => packed.acy + y * s;
+    const killerId = state.deathInfo ? state.deathInfo.killerId : -1;
+
+    gl.useProgram(res.spriteProg);
+    gl.bindVertexArray(res.spriteVao);
+    gl.uniform2f(res.spriteLoc.uCanvasSize, width, height);
+    gl.uniform3f(res.spriteLoc.uDesignTransform, scale, ox, oy);
+    gl.uniform1i(res.spriteLoc.uTex, 0);
+    gl.activeTexture(gl.TEXTURE0);
+
+    if (energyMode) {
+      const fireSpec = spriteBank.orbFire.spec;
+      let fireOff = 0;
+
+      // 1) 金核：双层错相炽金日冕圣火（微型燃烧恒星）
+      if (!isDead) {
+        const tgt = state.target;
+        const tx = ax(tgt.x);
+        const ty = ay(tgt.y);
+        const pulse = 1 + Math.sin(tgt.pulse) * 0.1 + beatPulse * 0.08;
+        const pOuter = (state.elapsed * 1.05) % 1;
+        const pInner = (pOuter + 0.5) % 1;
+        const cOuter = getFlipbookCell(fireSpec, pOuter);
+        const cInner = getFlipbookCell(fireSpec, pInner);
+        const hOuter = TARGET_RADIUS * (packed.targetBullseye ? 2.65 : packed.targetLocked ? 2.38 : 2.15) * pulse * s;
+        const hInner = hOuter * 0.68;
+
+        fireOff = writeSpriteQuad(
+          spriteQuadData, fireOff, tx, ty, -hOuter, -hOuter, hOuter, hOuter,
+          -state.elapsed * 1.15, cOuter.u0, cOuter.v0, cOuter.u1, cOuter.v1,
+          packed.targetBullseye ? 1.48 : 1.28, packed.targetBullseye ? 1.24 : 0.94, packed.targetBullseye ? 0.62 : 0.28, 0.92
+        );
+        fireOff = writeSpriteQuad(
+          spriteQuadData, fireOff, tx, ty, -hInner, -hInner, hInner, hInner,
+          state.elapsed * 2.1, cInner.u0, cInner.v0, cInner.u1, cInner.v1,
+          1.45, 1.32, 0.85, 0.86
+        );
+      }
+
+      // 2) 红鬼：双层错相猩红狂焰（移动/冲刺时高速狂转 + 烈焰膨胀提亮！）
+      for (let i = 0; i < state.ghosts.length; i++) {
+        const g = state.ghosts[i];
+        const gx = ax(g.x);
+        const gy = ay(g.y);
+        const isKiller = isDead && g.id === killerId;
+        const warmupRatio = Math.min(1, g.age / GHOST_WARMUP_SEC);
+        const gAlpha = g.armed ? 1 : 0.34 + warmupRatio * 0.52;
+        const r = (isKiller ? GHOST_RADIUS + 4 : GHOST_RADIUS + 1) * s;
+        const spin = getGhostSpinAngle(g, isDead);
+
+        const pOuter = ((state.elapsed * (g.dashing ? 1.75 : 1.12) + g.id * 0.29) % 1 + 1) % 1;
+        const pInner = (pOuter + 0.5) % 1;
+        const cOuter = getFlipbookCell(fireSpec, pOuter);
+        const cInner = getFlipbookCell(fireSpec, pInner);
+        const hOuter = r * (g.dashing ? 2.68 : 2.25);
+        const hInner = hOuter * 0.62;
+
+        fireOff = writeSpriteQuad(
+          spriteQuadData, fireOff, gx, gy, -hOuter, -hOuter, hOuter, hOuter,
+          spin * 0.65, cOuter.u0, cOuter.v0, cOuter.u1, cOuter.v1,
+          isKiller ? 1.65 : g.dashing ? 1.56 : 1.38, isKiller ? 0.32 : g.dashing ? 0.22 : 0.16, isKiller ? 0.38 : 0.24, gAlpha * (g.dashing ? 0.96 : 0.86)
+        );
+        fireOff = writeSpriteQuad(
+          spriteQuadData, fireOff, gx, gy, -hInner, -hInner, hInner, hInner,
+          -spin * 0.95, cInner.u0, cInner.v0, cInner.u1, cInner.v1,
+          1.62, 0.54, 0.36, gAlpha * 0.88
+        );
+      }
+
+      // 3) 玩家：紧凑流动青蓝冷焰 / 满珠炽金圣焰刀气核
+      {
+        const p = state.player;
+        const px = ax(p.x);
+        const py = ay(p.y);
+        const pFire = (state.elapsed * (p.mode === 'dash' ? 2.0 : 1.25)) % 1;
+        const cPlayer = getFlipbookCell(fireSpec, pFire);
+        const pHalf = (isOverdrive ? PLAYER_RADIUS + 4 : PLAYER_RADIUS + 2) * (p.mode === 'dash' ? 1.85 : 1.65) * s;
+        const pr = isOverdrive ? 1.52 : 0.24;
+        const pg = isOverdrive ? 1.15 : 1.18;
+        const pb = isOverdrive ? 0.28 : 1.55;
+        fireOff = writeSpriteQuad(
+          spriteQuadData, fireOff, px, py, -pHalf, -pHalf, pHalf, pHalf,
+          packed.playerHeading + state.elapsed * 3.2, cPlayer.u0, cPlayer.v0, cPlayer.u1, cPlayer.v1,
+          pr, pg, pb, isOverdrive ? 0.90 : 0.72
+        );
+      }
+
+      drawCalls += flushSpriteBatch(res.spriteTexMap.orbFire, fireOff, true);
+    }
+
+    // ===== PASS 2.5b：上层锐利锁定标志（满珠红焰金色旋转猎杀环 / 金焰穿心十字星芒）=====
+    let ovCount = 0;
+    const pushOv = (g0, g1, g2, g3, kind, angle, p1, p2, r, g, b, a, cr, cg, cb, glow) => {
+      if (ovCount >= 128) return;
+      const o = ovCount * INSTANCE_STRIDE;
+      overlayData[o] = g0; overlayData[o + 1] = g1; overlayData[o + 2] = g2; overlayData[o + 3] = g3;
+      overlayData[o + 4] = kind; overlayData[o + 5] = angle; overlayData[o + 6] = p1; overlayData[o + 7] = p2;
+      overlayData[o + 8] = r; overlayData[o + 9] = g; overlayData[o + 10] = b; overlayData[o + 11] = a;
+      overlayData[o + 12] = cr; overlayData[o + 13] = cg; overlayData[o + 14] = cb; overlayData[o + 15] = glow;
+      ovCount += 1;
+    };
+
+    if (energyMode && !isDead && packed.targetLocked) {
+      const tgt = state.target;
+      const tx = ax(tgt.x);
+      const ty = ay(tgt.y);
+      const lockR = (TARGET_RADIUS + (packed.targetBullseye ? 16 : 12)) * s;
+      const col = packed.targetBullseye ? [1, 1, 1] : [1.0, 0.86, 0.36];
+      pushOv(tx, ty, lockR + 2 * s, lockR + 2 * s, 4, -state.elapsed * 3.5, lockR, 8, col[0], col[1], col[2], 0.95, 1, 1, 1, 6 * s);
+      if (packed.targetBullseye) {
+        const arm = TARGET_RADIUS * 2.05 * s;
+        pushOv(tx - arm, ty, tx + arm, ty, 0, 0, 2.2 * s, 0.7, 1, 0.96, 0.7, 0.96, 1, 1, 1, 8 * s);
+        pushOv(tx, ty - arm, tx, ty + arm, 0, 0, 2.2 * s, 0.7, 1, 0.96, 0.7, 0.96, 1, 1, 1, 8 * s);
+      }
+    }
+
+    if (energyMode && !isDead) {
+      for (let i = 0; i < state.ghosts.length; i++) {
+        const g = state.ghosts[i];
+        const gx = ax(g.x);
+        const gy = ay(g.y);
+        const r = (GHOST_RADIUS + 1) * s;
+        if (isOverdrive) {
+          const lockR = r * 1.78 + (4 + Math.sin(state.elapsed * 18) * 2.5) * s;
+          pushOv(gx, gy, lockR + 2 * s, lockR + 2 * s, 4, state.elapsed * 2.6, lockR, 8, 1.0, 0.88, 0.38, 0.94, 1, 0.98, 0.8, 6 * s);
+          const innerT = lockR - 5 * s;
+          const outerT = lockR + 7 * s;
+          for (let k = 0; k < 4; k++) {
+            const ta = state.elapsed * 1.8 + k * (Math.PI * 0.5) + Math.PI * 0.25;
+            const ca = Math.cos(ta);
+            const sa = Math.sin(ta);
+            pushOv(gx + ca * innerT, gy + sa * innerT, gx + ca * outerT, gy + sa * outerT, 0, 0, 2.0 * s, 0.65, 1.0, 0.94, 0.62, 0.96, 1, 1, 1, 5 * s);
+          }
+        } else if (g.armed && focusAmt > 0.22) {
+          const fr = r * 1.72 + 5 * s;
+          pushOv(gx, gy, fr + 1.5 * s, fr + 1.5 * s, 4, 0, fr, 0, 0.38, 0.94, 1.0, focusAmt * 0.82, 1, 1, 1, 4 * s);
+        }
+      }
+    }
+
+    if (ovCount > 0) {
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(res.instProg);
+      gl.bindVertexArray(res.instVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, res.instVbo);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, overlayData.subarray(0, ovCount * INSTANCE_STRIDE));
+      gl.uniform2f(res.instLoc.uCanvasSize, width, height);
+      gl.uniform3f(res.instLoc.uDesignTransform, scale, ox, oy);
+      gl.uniform1f(res.instLoc.uPxPerDesign, scale);
+      gl.uniform3f(res.instLoc.uArenaClip, packed.acx, packed.acy, ARENA_RADIUS * packed.arenaScale);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, ovCount);
+      drawCalls += 1;
+    }
+
+    // ===== PASS 2.5c：TsubuNova 16 帧透明 PNG 序列帧爆发（加色混合，3D 体积火焰 + 刀光 + 闪爆）=====
+    if (fx.flipbooks && fx.flipbooks.length > 0) {
+      gl.useProgram(res.spriteProg);
+      gl.bindVertexArray(res.spriteVao);
+      gl.uniform2f(res.spriteLoc.uCanvasSize, width, height);
+      gl.uniform3f(res.spriteLoc.uDesignTransform, scale, ox, oy);
+      gl.uniform1i(res.spriteLoc.uTex, 0);
+      gl.activeTexture(gl.TEXTURE0);
+
+      for (const fbKind of ['flameBurst', 'slashHit', 'flashBurst']) {
+        if (!res.spriteUploadedVer[fbKind]) continue;
+        const entry = spriteBank[fbKind];
+        let off = 0;
+        for (let i = 0; i < fx.flipbooks.length; i++) {
+          const fb = fx.flipbooks[i];
+          if (fb.kind !== fbKind) continue;
+          const k = Math.max(0, Math.min(0.9999, fb.age / fb.dur));
+          const cell = getFlipbookCell(entry.spec, k);
+          const fade = k > 0.78 ? Math.max(0, 1 - (k - 0.78) / 0.22) : 1;
+          const half = fb.size * 0.5 * s;
+          const tint = parseHexRgb(fb.tint);
+          off = writeSpriteQuad(
+            spriteQuadData,
+            off,
+            ax(fb.x),
+            ay(fb.y),
+            -half,
+            -half,
+            half,
+            half,
+            fb.angle,
+            cell.u0,
+            cell.v0,
+            cell.u1,
+            cell.v1,
+            tint[0],
+            tint[1],
+            tint[2],
+            fade * fb.alpha
+          );
+        }
+        drawCalls += flushSpriteBatch(res.spriteTexMap[fbKind], off, true);
+      }
+      gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    }
+
     // ===== PASS 3a：预烘焙巨型日漫拟声词印章（仅当存在印章时 1 Draw Call）=====
+    // 确保从 Pass 2.5 加色混合切回标准 Alpha 混合，防止 HUD/暗幕误用 additive 透出底层发光体
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.useProgram(res.texProg);
     gl.bindVertexArray(res.texVao);
     gl.uniform2f(res.texLoc.uCanvasSize, width, height);
@@ -1501,6 +1872,7 @@ export function createGlRenderer(canvas) {
         backend: 'webgl2-sdf',
         drawCalls: lastDrawCalls,
         instances: lastInstanceCount,
+        spritesLoaded: lastSpritesLoaded,
         hudUploaded: lastHudUploaded,
         hudTotalRedraws: hudLayer.getRedrawCount(),
       };
