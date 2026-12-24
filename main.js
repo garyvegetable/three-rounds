@@ -209,6 +209,58 @@ for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel'])
   });
 }
 
+// 桌面键盘支持（itch.io / B站 PC 端）：Space/Enter 短按即斩、长按凝神松手出刀；R 阵亡重开
+let keyDownActive = false;
+function keyboardDesignPoint() {
+  return {
+    designPt: { x: DESIGN_W * 0.5, y: DESIGN_H * 0.55 },
+    rawInfo: {
+      pointerId: 999,
+      cssX: viewportW * 0.5,
+      cssY: viewportH * 0.55,
+      viewportW,
+      viewportH,
+    },
+  };
+}
+
+window.addEventListener('keydown', (event) => {
+  if (!visible || !activeScene || event.repeat) return;
+  const code = event.code;
+  if (code === 'Space' || code === 'Enter' || code === 'KeyZ' || code === 'KeyJ') {
+    event.preventDefault();
+    if (keyDownActive) return;
+    keyDownActive = true;
+    const pt = keyboardDesignPoint();
+    activeScene.onPointer('pointerdown', pt.designPt, pt.rawInfo);
+  } else if (code === 'KeyR' && shared.state.phase === 'gameover') {
+    event.preventDefault();
+    const pt = keyboardDesignPoint();
+    activeScene.onPointer('pointerdown', pt.designPt, pt.rawInfo);
+    activeScene.onPointer('pointerup', pt.designPt, pt.rawInfo);
+  }
+});
+
+window.addEventListener('keyup', (event) => {
+  if (!keyDownActive) return;
+  const code = event.code;
+  if (code === 'Space' || code === 'Enter' || code === 'KeyZ' || code === 'KeyJ') {
+    event.preventDefault();
+    keyDownActive = false;
+    if (!visible || !activeScene) return;
+    const pt = keyboardDesignPoint();
+    activeScene.onPointer('pointerup', pt.designPt, pt.rawInfo);
+  }
+});
+
+window.addEventListener('blur', () => {
+  if (keyDownActive && activeScene) {
+    keyDownActive = false;
+    const pt = keyboardDesignPoint();
+    activeScene.onPointer('pointercancel', pt.designPt, pt.rawInfo);
+  }
+});
+
 window.addEventListener('resize', () => {
   if (typeof dy !== 'undefined' && dy.getSafeArea) {
     safeSnapshot = dy.getSafeArea();

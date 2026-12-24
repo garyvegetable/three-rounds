@@ -3,6 +3,10 @@
 
 import { OVERDRIVE_MAX_CHARGE } from './engine.js';
 import {
+  getUiText,
+  formatHudScoreSub,
+  formatDailyPillLabel,
+  formatDeathStatsLine,
   getRoundTaunt,
   getGuideHint,
   getDeathTaunt,
@@ -140,7 +144,7 @@ function drawThreeSealsHud(ctx, cx, y, rounds, isOverdrive, isOpeningHook) {
     return;
   }
 
-  const labels = ['壹', '贰', '叁'];
+  const labels = getUiText('seals');
   const gap = 96;
   const startX = cx - gap;
 
@@ -217,8 +221,8 @@ function drawDetailModeBar(ctx, layout, state, archive) {
     ctx.restore();
   };
 
-  drawPill(layout.endlessBtn, '无尽挑战', state.mode === 'endless', '#ff235d');
-  const dailySub = archive && archive.dailyBestRounds > 0 ? `今日同序 · ${archive.dailyBestRounds}回` : '今日同序';
+  drawPill(layout.endlessBtn, getUiText('endless'), state.mode === 'endless', '#ff235d');
+  const dailySub = formatDailyPillLabel(archive ? archive.dailyBestRounds : 0);
   drawPill(layout.dailyBtn, dailySub, state.mode === 'daily', '#e68a00');
 }
 
@@ -341,9 +345,9 @@ export function createHudLayer() {
     const rounds = state.collectedCount;
     if (!isDead) {
       const taunt = state.isOpeningHook
-        ? '开局必杀！点一下斩爆全屏！'
+        ? getUiText('openingTaunt')
         : isOverdrive
-          ? '无敌已满！斩中红鬼即清全屏！'
+          ? getUiText('overdriveTaunt')
           : getRoundTaunt(rounds, {
               isOpeningHook: state.isOpeningHook,
               justStrippedPower: state.justStrippedPower,
@@ -401,15 +405,13 @@ export function createHudLayer() {
       ctx.font = `700 20px ${FONT}`;
       ctx.fillStyle = bulletTime ? '#8ef8ff' : 'rgba(140, 236, 255, 0.8)';
       const sub = bulletTime
-        ? '⚡ 凝神子弹时间 · 看穿了，点一下斩！'
-        : rounds >= 3
-          ? `${getRankBadge(rounds)}  ·  得分 ${state.score}`
-          : `得分 ${state.score}  ·  斩鬼 ${state.slayCount}`;
+        ? getUiText('bulletTimeSub')
+        : formatHudScoreSub(rounds, state.score, state.slayCount);
       ctx.fillText(sub, cx, layout.hudTop + 174);
 
       const barY = layout.gemBarY;
       const filledCount = isOverdrive ? OVERDRIVE_MAX_CHARGE : state.overdriveCharge;
-      const labelText = isOverdrive ? '无敌已满 · 斩红鬼清全屏' : '集满 3 珠 · 无敌清全屏';
+      const labelText = isOverdrive ? getUiText('gemReady') : getUiText('gemCharging');
 
       for (let i = 0; i < OVERDRIVE_MAX_CHARGE; i++) {
         const pos = layout.gemPositions[i];
@@ -443,7 +445,9 @@ export function createHudLayer() {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillStyle = isOverdrive ? '#ffe878' : 'rgba(220, 234, 255, 0.88)';
-      ctx.fillText(labelText, layout.gemPositions[2].x + 24, barY);
+      const labelX = layout.gemPositions[2].x + 22;
+      const labelMaxW = Math.max(120, layout.box.right - labelX - 18);
+      ctx.fillText(labelText, labelX, barY, labelMaxW);
 
       const hint = getGuideHint(rounds, {
         isOpeningHook: state.isOpeningHook,
@@ -463,7 +467,7 @@ export function createHudLayer() {
         ctx.textAlign = 'center';
         ctx.font = `700 20px ${FONT}`;
         ctx.fillStyle = 'rgba(150, 238, 255, 0.72)';
-        ctx.fillText('点一下立刻斩出 · 按住屏幕进子弹时间微调', cx, layout.slamY + 12);
+        ctx.fillText(getUiText('detailControlTip'), cx, layout.slamY + 12);
       }
       ctx.restore();
     } else if (state.deathInfo) {
@@ -472,10 +476,10 @@ export function createHudLayer() {
       const slamS = mangaSlamScale(fx.deathAge, 2.35);
       const slamJ = fx.deathAge < 0.22 ? 8 * (1 - fx.deathAge / 0.22) : 0;
 
-      const splitIdx = taunt.search(/[，。！？]/);
-      const hasTwoLines = splitIdx > 0 && splitIdx < taunt.length - 1;
+      const splitIdx = taunt.search(/[，。！？.,!]\s*/);
+      const hasTwoLines = splitIdx > 2 && splitIdx < taunt.length - 3;
       if (hasTwoLines) {
-        drawMangaBannerText(ctx, taunt.slice(0, splitIdx + 1), cx - 12, layout.hudTop + 44, {
+        drawMangaBannerText(ctx, taunt.slice(0, splitIdx + 1).trim(), cx - 12, layout.hudTop + 44, {
           size: 46,
           color: '#ffffff',
           accent: '#ff1f5a',
@@ -485,7 +489,7 @@ export function createHudLayer() {
           withSlashBar: true,
           maxWidth: maxBannerW,
         });
-        drawMangaBannerText(ctx, taunt.slice(splitIdx + 1), cx + 12, layout.hudTop + 112, {
+        drawMangaBannerText(ctx, taunt.slice(splitIdx + 1).trim(), cx + 12, layout.hudTop + 112, {
           size: 48,
           color: '#ffe869',
           accent: '#0d1020',
@@ -517,12 +521,8 @@ export function createHudLayer() {
 
       ctx.font = `700 21px ${FONT}`;
       ctx.fillStyle = '#f2f7ff';
-      const recordLabel =
-        d.mode === 'daily'
-          ? `今日最高 ${archive ? archive.dailyBestRounds : bestRounds} 回`
-          : `历史最高 ${bestRounds} 回`;
       ctx.fillText(
-        `得分 ${d.score}  ·  斩鬼 ${d.slayCount || 0}  ·  擦弹 ${d.grazeCount}  ·  ${recordLabel}`,
+        formatDeathStatsLine(d, bestRounds, archive),
         cx,
         layout.hudTop + 204
       );
